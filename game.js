@@ -130,7 +130,7 @@ function newCafe(name, plot) {
     name, plot, shelf: 20, q: 1, rep: 0.5, acc: 0,
     menu: { espresso: { on: true, price: 40 } },
     equip: { storage: 0, grinder: 0, espresso: 0, seats: 0, decor: 0, music: 0, milk: 0, choc: 0, cold: 0 },
-    staff: [], look: { color: 'red', shape: 'round', awning: false },
+    staff: [], look: { color: 'red', shape: 'round', awning: false }, type: 'classic', typeSet: false,
     supply: { src: 'automat', auto: true, order: null },
   };
 }
@@ -140,7 +140,7 @@ function newState() {
     citySeed: 1 + Math.floor(Math.random() * 1e9), parks: [],
     cafes: [newCafe('SGØK', null)],
     roastery: null, warehouse: null, rival: null, city: 'brno', cityData: {},
-    goal: 0, daily: null, event: null, nextEvent: 240,
+    goal: 0, daily: null, event: null, nextEvent: 600, buffs: [], loan: null, rushReady: 0, meetAt: 0,
     stats: { cups: 0, earned: 0, invested: 0, milk: 0, sacks: 0, batches: 0, orders: 0, paidOrders: 0, deliveries: 0, equipBought: 0, homies: 0, sold: {} },
     profile: null, hist: { m: {}, long: [] }, ui: { receipts: true }, pendingFriend: null,
     lastActive: Date.now(), created: Date.now(),
@@ -154,6 +154,9 @@ function fillDefaults() {
   S.speed = 1;   // no time controls any more: the city always runs in real time
   for (const c of S.cafes) { if (!c.look) c.look = d.cafes[0].look; if (!c.supply) c.supply = { src: 'automat', auto: true, order: null }; }
   if (S.stats.homies === undefined) S.stats.homies = 0;
+  for (const k of ['buffs', 'loan', 'rushReady', 'meetAt']) if (S[k] === undefined) S[k] = d[k];
+  for (const c of S.cafes) if (!c.type) { c.type = 'classic'; c.typeSet = false; }
+  for (const cd of Object.values(S.cityData || {})) for (const c of cd.cafes) if (!c.type) { c.type = 'classic'; c.typeSet = false; }
 }
 function newRoastery(plot) {
   return {
@@ -232,10 +235,10 @@ const chainRep = () => Math.max(...S.cafes.map(c => repPct(c)));
 const shelfCap = (c = C()) => STORAGE_CAP[c.equip.storage];
 const staffMax = (c = C()) => 1 + c.equip.seats;
 const wages = (c = C()) => staffDefs(c).reduce((a, s) => a + s.wage, 0);
-const rentCost = (c = C()) => 1.6 + 1.0 * c.equip.seats;
+const rentCost = (c = C()) => (1.6 + 1.0 * c.equip.seats) * cType(c).rent * buffMul('rent');
 const cityCost = d => d.cafes.reduce((a, c) => a + rentCost(c) + wages(c), 0) + (d.roastery ? ROASTERY_UPKEEP : 0) + (d.warehouse ? WH_UPKEEP : 0);
 const costPerSec = () => cityCost(S);
-const serviceCap = (c = C()) => (OWNER_SKILL + staffDefs(c).reduce((a, s) => a + s.skill, 0)) * MACHINE_F[c.equip.espresso];
+const serviceCap = (c = C()) => (OWNER_SKILL + staffDefs(c).reduce((a, s) => a + s.skill, 0)) * MACHINE_F[c.equip.espresso] * cType(c).speed * buffMul('service');
 const curEvent = () => S.event ? EVENTS.find(e => e.id === S.event.id) : null;
 const beanMod = () => (curEvent() && curEvent().beanMod) || 1;
 const supplierOpen = sp => chainRep() >= sp.rep;
@@ -246,7 +249,7 @@ const drinkAvailable = (id, c = C()) => {
   const d = DRINKS[id]; return !!d.needs && c.equip[d.needs] >= (d.needLvl || 1);
 };
 const menuCount = (c = C()) => Object.entries(c.menu).filter(([k, m]) => m.on && drinkAvailable(k, c)).length;
-const menuSlots = (c = C()) => 3 + c.equip.seats;
+const menuSlots = (c = C()) => Math.max(2, 3 + c.equip.seats + cType(c).slots);
 const serveQ = (c = C()) => Math.min(5, c.q + GRINDER_Q[c.equip.grinder] + 0.1 * c.equip.espresso + (staffDefs(c).some(x => x.perk === 'quality') ? 0.15 : 0));
 const companyValue = () => Math.max(0, S.money + S.stats.invested * 0.5);
 const G = { menuCount: () => Math.max(...S.cafes.map(c => menuCount(c))), companyValue, serveQ: () => Math.max(...S.cafes.map(c => serveQ(c))) };
@@ -340,13 +343,13 @@ function buySack(o, auto) {
   if (!auto && !silent) toast(`BOUGHT A SACK OF ${ORIGINS[o].name.toUpperCase()} · ${fmt(price)} KČ`);
   return true;
 }
-function priceAttr(d, m, elast = 2.2, c = C()) { const fair = d.fair * (staffDefs(c).some(x => x.perk === 'art') ? 1.1 : 1); return Math.min(2.5, Math.max(0.04, Math.pow(fair / m.price, elast))); }
+function priceAttr(d, m, elast = 2.2, c = C()) { const fair = d.fair * cType(c).fair * buffMul('fair') * (staffDefs(c).some(x => x.perk === 'art') ? 1.1 : 1); return Math.min(2.5, Math.max(0.04, Math.pow(fair / m.price, elast))); }
 function menuWeights(seg, c = C()) {
   const ev = curEvent(), out = [], S_ = seg ? SEGMENTS[seg] : null;
   for (const [id, m] of Object.entries(c.menu)) {
     if (!m.on || !drinkAvailable(id, c)) continue;
     const d = DRINKS[id], pref = S_ ? (S_.pref[id] ?? 1) : d.pop;
-    out.push([id, pref * priceAttr(d, m, S_ ? S_.elast : 2.2, c) * (ev && ev.drink ? ev.drink(d) : 1) * weatherDrink(d)]);
+    out.push([id, pref * priceAttr(d, m, S_ ? S_.elast : 2.2, c) * (ev && ev.drink ? ev.drink(d) : 1) * weatherDrink(d) * (d.tags.includes('milk') ? buffMul('milk') : 1)]);
   }
   return out;
 }
@@ -357,7 +360,8 @@ function segmentRates(c = C()) {
     const ws = menuWeights(k, c); if (!ws.length) { out[k] = 0; continue; }
     const sumW = ws.reduce((a, [, w]) => a + w, 0), sumP = ws.reduce((a, [id]) => a + (S_.pref[id] ?? 1), 0);
     let r = mix[k] * S_.vol * Math.pow(Math.min(1.8, Math.max(0.05, sumW / sumP)), 0.8);
-    if (S_.likes === 'decor') r *= 1 + 0.12 * c.equip.decor + 0.06 * c.equip.music;
+    if (S_.likes === 'decor') r *= 1 + (0.12 * c.equip.decor + 0.06 * c.equip.music) * (cType(c).decor || 1);
+    r *= (cType(c).seg[k] || 1) * buffMul('seg_' + k);
     if (S_.likes === 'park') r *= 1 + 2 * LOC(c).demand;
     if (k === 'homies') r *= 1 + 0.25 * (c.look.awning ? 1 : 0) + 0.1 * c.equip.decor;
     out[k] = r;
@@ -371,7 +375,7 @@ function rawDemand(c = C()) {
   const teens = (rates.teens || 0) / total;
   const seatsF = SEATS_F[c.equip.seats] * (1 - 0.3 * teens);   // teens hog seats for hours
   const ev = curEvent();
-  return BASE_DEMAND * seatsF * variety * total * (0.55 + 0.15 * serveQ(c)) * c.rep * (1 + 0.05 * c.equip.music) * (ev ? ev.demand : 1) * (1 + LOC(c).demand) * weatherDemand() * (1 - rivalPull(c).total);
+  return BASE_DEMAND * seatsF * variety * total * (0.55 + 0.15 * serveQ(c)) * c.rep * (1 + 0.05 * c.equip.music) * (ev ? ev.demand : 1) * (1 + LOC(c).demand) * weatherDemand() * (1 - rivalPull(c).total) * typeQualityF(c) * buffMul('demand');
 }
 const salesRate = (c = C()) => Math.min(rawDemand(c), serviceCap(c));
 function pickSale(c = C()) {
@@ -454,11 +458,11 @@ function rivalPull(c = C()) {        // share of customers Big Coffee takes from
   for (const b of S.rival.branches) {
     const q = plotCenter(b.plot), d = Math.hypot(q.x - p.x, q.y - p.y);
     if (d > RIVAL_RANGE) continue;
-    const adv = Math.max(0.15, Math.min(1.6, 1 + (RIVAL_Q - serveQ(c)) * 0.35 + (RIVAL_REP - repPct(c)) / 100));
+    const adv = Math.max(0.15, Math.min(1.6, 1 + (RIVAL_Q + (campaign() ? campaign().q : 0) - serveQ(c)) * 0.35 + (RIVAL_REP - repPct(c)) / 100));
     const pull = 0.26 * (1 - d / RIVAL_RANGE) * adv * (b.health / 100);
     total += pull; list.push([b, pull]);
   }
-  return { total: Math.min(0.5, total), list };
+  return { total: Math.min(0.6, total * (campaign() ? campaign().pull : 1) * buffMul('rival')), list };
 }
 function nearestCafe(k) {
   const q = plotCenter(k); let best = null, bd = 1e9;
@@ -528,8 +532,9 @@ function tickCafe(dt) {
       c.shelf -= d.shots;
       const extra = d.extra * (ev && ev.milkCost && d.tags.includes('milk') ? ev.milkCost : 1);
       const tip = seg === 'homies' ? Math.round(m.price * SEGMENTS.homies.tip) : 0;
-      S.money += m.price + tip - extra;
-      S.stats.cups++; S.stats.earned += m.price + tip; S.stats.sold[id] = (S.stats.sold[id] || 0) + 1;
+      const paid = Math.round(m.price * buffMul('margin'));
+      S.money += paid + tip - extra;
+      S.stats.cups++; S.stats.earned += paid + tip; S.stats.sold[id] = (S.stats.sold[id] || 0) + 1;
       if (d.tags.includes('milk')) S.stats.milk++;
       if (tip) S.stats.homies++;
       if (!silent) fx.sale(m.price, id, seg, tip);
@@ -543,7 +548,7 @@ function tick(dt) {
   S.t += dt;
   // events (only while actively playing)
   if (!silent && feat('events')) {
-    if (S.event && S.t >= S.event.end) { S.event = null; S.nextEvent = S.t + 240 + Math.random() * 300; }
+    if (S.event && S.t >= S.event.end) { S.event = null; S.nextEvent = S.t + 600 + Math.random() * 600; }
     if (!S.event && S.t >= S.nextEvent) {
       const E = EVENTS[Math.floor(Math.random() * EVENTS.length)];
       S.event = { id: E.id, end: S.t + E.dur };
@@ -554,16 +559,14 @@ function tick(dt) {
   tickCity(dt);
   const ids = Object.keys(S.cityData);
   if (ids.length) { const was = silent; silent = true; for (const id of ids) withCity(id, () => tickCity(dt)); silent = was; }
+  tickBank(dt);
 }
 function tickCity(dt) {
   S.money -= costPerSec() * dt;
-  if (!silent) {
-    if (S.money < 0 && !S.ui.debt) { S.ui.debt = true; toast('IN DEBT · COSTS KEEP RUNNING — SELL MORE OR CUT STAFF', true); }
-    else if (S.money > 0 && S.ui.debt) S.ui.debt = false;
-  }
   tickRoastery(dt);
   tickWarehouse(dt);
   tickRival(dt);
+  tickCampaign();
   const keep = CC;
   for (let i = 0; i < S.cafes.length; i++) { CC = i; tickCafe(dt); }
   CC = keep;
@@ -958,7 +961,11 @@ BUILD.cafe = {
   },
 };
 function cafeInfoHTML() {
-  return `${feat('menu') ? '' : `
+  const T = cType();
+  return `<div class="sec"><button class="btn serve" style="width:100%" data-k="counter">☕ Open the counter${rushReadyIn() > 0 ? ' · ' + fmtDur(rushReadyIn()) : ''}</button>
+      <div class="hint">Serve customers yourself for 75 s: build each order, earn tips and reputation.</div></div>
+    ${feat('menu') ? `<div class="sec"><div class="lbl"><span>Café style</span><button class="btn ghost" data-k="style" style="padding:6px 12px">${C().typeSet ? 'Change' : 'Choose'}</button></div><div class="row"><b>${T.icon} ${T.name.toUpperCase()}</b></div><div class="hint">${T.desc}</div></div>` : ''}
+    ${feat('menu') ? '' : `
     <div class="sec" data-k="priceBox"><div class="lbl"><span>Espresso price</span><span>fair ${DRINKS.espresso.fair} Kč</span></div>
       <div class="row"><div class="bar" style="flex:1;height:8px"><i data-k="attr-espresso"></i></div>
       <div class="row" style="gap:6px"><button class="btn ghost" data-pb="-">−</button><span data-k="price-espresso" style="min-width:62px;text-align:center;font-size:16px">${C().menu.espresso.price} Kč</span><button class="btn ghost" data-pb="+">+</button></div></div></div>`}
@@ -978,6 +985,8 @@ function cafeInfoHTML() {
       <div class="hint">Rent${C().staff.length ? ', wages' : ''}${S.roastery ? ' and roastery upkeep' : ''} are paid continuously.</div></div>`;
 }
 function bindCafeInfo() {
+  const cb = panel.querySelector('[data-k=counter]'); if (cb) cb.onclick = () => openCounter(CC);
+  const sb = panel.querySelector('[data-k=style]'); if (sb) sb.onclick = () => styleModal(CC);
   panel.querySelectorAll('[data-pb]').forEach(b => b.onclick = () => {
     const m = C().menu.espresso; m.price = Math.max(20, Math.min(250, m.price + (b.dataset.pb === '+' ? 5 : -5)));
     setK('price-espresso', `${m.price} Kč`); updateDrinkBars();
@@ -1032,7 +1041,7 @@ function menuHTML() {
       const d = DRINKS[id], m = C().menu[id] || (C().menu[id] = { on: false, price: d.fair });
       return `<div class="drink ${m.on ? '' : 'off'}" data-drink="${id}">
         <button class="chk ${m.on ? 'on' : ''}" data-act="toggle" aria-label="On menu"></button>
-        <div><b>${d.name}${d.season && SEASON_INFO[d.season] ? ` <span style="font-size:11px">${SEASON_INFO[d.season].icon} LIMITED</span>` : ''}</b><small>${d.shots ? d.shots + (d.shots > 1 ? ' shots' : ' shot') : 'no coffee'} · costs ${d.extra} Kč · fair ${d.fair} Kč</small>
+        <div><b>${d.name}${d.season && SEASON_INFO[d.season] ? ` <span style="font-size:11px">${SEASON_INFO[d.season].icon} LIMITED</span>` : ''}</b><small>${d.shots ? d.shots + (d.shots > 1 ? ' shots' : ' shot') : 'no coffee'} · costs ${d.extra} Kč · fair ${Math.round(d.fair * cType().fair)} Kč</small>
           <div class="bar" style="height:5px;margin-top:6px"><i data-k="attr-${id}"></i></div></div>
         <div class="pr"><button data-act="minus">−</button><span data-k="price-${id}">${m.price} Kč</span><button data-act="plus">+</button></div></div>`;
     }).join('')}
@@ -1265,6 +1274,7 @@ function roastHTML() {
     <div class="sec"><div class="lbl"><span>Now roasting</span><span data-k="batchInfo"></span></div>
       <div class="preview" style="margin-top:0"><div><b data-k="blendName"></b><small style="font-size:11px;color:#6b6157;letter-spacing:.1em" data-k="blendSub"></small></div><div data-k="blendQ"></div></div>
       <div class="bar" style="margin-top:12px"><i data-k="progBar"></i></div></div>
+    <div class="sec"><button class="btn serve" style="width:100%" data-k="hand">🔥 Roast a batch by hand</button><div class="hint">Time the drop yourself — a perfect roast beats the machine by up to +0.7★.</div></div>
     <div class="sec"><div class="lbl"><span>Flame</span><span data-k="flameInfo"></span></div>
       <div class="seg">${Object.entries(FLAMES).map(([k, f]) => `<button data-flame="${k}">${f.label}</button>`).join('')}</div>
       <div class="hint">Low flame: slower, +0.5★. High flame: faster, −0.5★.</div></div>
@@ -1280,6 +1290,7 @@ function bindRoast() {
   if (uo) uo.onclick = () => { S.cafes.forEach(c => { if (c.supply.src !== 'warehouse') c.supply.src = 'roastery'; }); toast('YOUR CAFÉS NOW GET YOUR OWN ROAST'); save(); refreshPanel(); };
   panel.querySelectorAll('[data-flame]').forEach(b => b.onclick = () => { r.flame = b.dataset.flame; panelUpdate(); });
   panel.querySelector('[data-k=auto]').onclick = () => { r.autoBuy = !r.autoBuy; panelUpdate(); };
+  panel.querySelector('[data-k=hand]').onclick = handRoast;
   let sig0 = '';
   return () => {
     roastStatus();
@@ -1380,7 +1391,8 @@ BUILD.goals = {
   html: () => {
     ensureDaily();
     const g = GOALS[S.goal];
-    return head(goalIcon, 'GOALS', `${S.goal} / ${GOALS.length} COMPLETED`)
+    return head(goalIcon, 'GOALS', `CHAPTER ${chapterIdx() + 1} · ${CHAPTERS[chapterIdx()].name.toUpperCase()}`)
+      + `<div class="sec"><div class="hint">${CHAPTERS[chapterIdx()].text} <b>${S.goal} / ${GOALS.length}</b> goals done.</div></div>`
       + `<div class="sec"><div class="lbl">Main goal</div>${g ? `<div class="goal"><b>${g.text}</b><div class="bar g"><i data-k="gbar"></i></div>
         <div class="row"><span style="font-size:12px;color:#6b6157">Reward ${fmt(g.reward)} Kč${g.unlock ? ' + unlocks ' + g.unlock.map(f => FEATURE_NAMES[f]).join(' & ') : ''}</span><button class="btn" data-k="gclaim">Claim</button></div></div>` : '<div class="hint">All goals done — more are coming.</div>'}</div>
       ${feat('daily') ? `<div class="sec"><div class="lbl"><span>Today</span><span data-k="reset"></span></div>
@@ -1392,7 +1404,7 @@ BUILD.goals = {
     const gc = panel.querySelector('[data-k=gclaim]');
     if (gc) gc.onclick = () => {
       const g = GOALS[S.goal]; if (!g || g.p(S, G) < 1) return;
-      S.money += g.reward; S.goal++; toast(`GOAL COMPLETE · +${fmt(g.reward)} KČ`);
+      S.money += g.reward; S.goal++; toast(`GOAL COMPLETE · +${fmt(g.reward)} KČ`); afterGoal();
       if (g.unlock) {
         for (const f of g.unlock) {
           if (!S.feat.includes(f)) S.feat.push(f);
@@ -1507,6 +1519,7 @@ const FEATURE_COACH = {
     { target: 'rivalPlot', text: 'Big Coffee opened a branch near you. Tap it to see what it does.', done: () => panelKind === 'rival' },
     { target: '[data-k="hpBar"]', text: 'Beat them with better coffee and reputation — their customers will leave. At 85% reputation you can also start a petition.', ok: true, need: 'rival' },
   ],
+  counter: [{ target: '#serve-btn', text: 'New: serve customers yourself! Open the counter, build each order and earn big tips.', ok: true }],
   praha: [{ target: '#hud .city h1', text: 'Praha is unlocked! Tap the city name any time to see your cities.', ok: true }],
   bratislava: [{ target: '#hud .city h1', text: 'Bratislava is unlocked! Tap the city name to expand there.', ok: true }],
   roasteryBuilt: [
@@ -1916,9 +1929,14 @@ function renderHUD(dt) {
   speedPill.classList.add('hidden');
   const claim = (GOALS[S.goal] && GOALS[S.goal].p(S, G) >= 1) || (feat('daily') && S.daily.tasks.some(t => !t.claimed && dailyProgress(t) >= 1));
   goalsBadge.classList.toggle('hidden', !claim);
-  const E = curEvent();
-  eventEl.classList.toggle('hidden', !E);
-  if (E) put('event', eventEl, 'text', `${E.icon} ${E.name.toUpperCase()} · ${fmtDur((S.event.end - S.t) / Math.max(1, S.speed))}`);
+  renderChip();
+  $('#serve-btn').classList.toggle('hidden', S.tut < TUT_STEPS.length || !!VIEW);
+  put('serveL', $('#serve-btn span'), 'text', rushReadyIn() > 0 ? fmtDur(rushReadyIn()) : 'SERVE');
+  $('#money-pill').classList.toggle('loan', !!S.loan);
+  const E = curEvent(), K = campaign();
+  eventEl.classList.toggle('hidden', !E && !K);
+  if (E) put('event', eventEl, 'text', `${E.icon} ${E.name.toUpperCase()} · ${fmtDur(S.event.end - S.t)}`);
+  else if (K) put('event', eventEl, 'text', `🐙 BIG COFFEE ${K.name.toUpperCase()} · ${fmtDur(S.rival.camp.end - S.t)}`);
 }
 
 let VIEW = null;   // friend's city snapshot while visiting
@@ -2348,12 +2366,407 @@ function renderMap(dt, lag) {
   drawWeather(dt);
 }
 
+// ---------- café styles ----------
+const CAFE_TYPES = {
+  classic:   { name: 'Neighbourhood',    icon: '☕', desc: 'A bit of everyone. No strengths, no weaknesses.', seg: {}, fair: 1, speed: 1, rent: 1, slots: 0 },
+  student:   { name: 'Student hangout',  icon: '🎒', desc: 'Students and teens pour in and rent is cheaper — but they pay less.', seg: { students: 1.7, teens: 1.5, office: 0.6, tourists: 0.7 }, fair: 0.85, speed: 1, rent: 0.85, slots: 0 },
+  specialty: { name: 'Specialty bar',    icon: '🌱', desc: 'Higher prices, tourists and The Homies. Only great coffee keeps them coming.', seg: { tourists: 1.3, office: 1.2, homies: 1.6, students: 0.6, teens: 0.5 }, fair: 1.3, speed: 0.9, rent: 1.1, slots: 0, quality: true },
+  express:   { name: 'Express bar',      icon: '⚡', desc: 'Fast service for office people and travellers. One menu slot less.', seg: { office: 1.6, tourists: 1.2, families: 0.6, teens: 0.3 }, fair: 1, speed: 1.35, rent: 1, slots: -1 },
+  cozy:      { name: 'Cozy living room', icon: '🛋️', desc: 'Families and long chats. Decoration counts double. Slower service.', seg: { families: 1.6, teens: 1.2, homies: 1.2, office: 0.7 }, fair: 1.1, speed: 0.9, rent: 1, slots: 0, decor: 2 },
+};
+const STYLE_CHANGE = 5000;
+const cType = (c = C()) => CAFE_TYPES[c.type] || CAFE_TYPES.classic;
+const typeQualityF = c => cType(c).quality ? Math.max(0.55, Math.min(1.5, (serveQ(c) - 1) / 2.2)) : 1;
+function styleModal(i) {
+  const c = S.cafes[i], free = !c.typeSet;
+  showModal(`<h2>CAFÉ STYLE</h2><p>${esc(c.name)} · ${free ? 'the first choice is free' : `changing costs ${fmt(STYLE_CHANGE)} Kč`}</p><div style="text-align:left">
+    ${Object.entries(CAFE_TYPES).map(([k, T]) => `<div class="rs"><div><b>${T.icon} ${T.name.toUpperCase()}</b><small>${T.desc}</small></div>
+      ${c.type === k ? '<span style="font-size:11px;letter-spacing:.16em">NOW</span>' : `<button class="btn" data-ty="${k}" ${!free && S.money < STYLE_CHANGE ? 'disabled' : ''}>Pick</button>`}</div>`).join('')}</div>
+    <button class="btn ghost" data-x>Close</button>`, m => {
+    m.querySelector('[data-x]').onclick = hideModal;
+    m.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => {
+      if (!free) { if (S.money < STYLE_CHANGE) return; S.money -= STYLE_CHANGE; }
+      c.type = b.dataset.ty; c.typeSet = true;
+      while (menuCount(c) > menuSlots(c)) { const on = Object.entries(c.menu).filter(([k, x]) => x.on && drinkAvailable(k, c) && k !== 'espresso'); if (!on.length) break; on[on.length - 1][1].on = false; }
+      Sound.sfx('buy'); toast(`${c.name.toUpperCase()} IS NOW A ${cType(c).name.toUpperCase()}`); save(); hideModal(); refreshPanel();
+    });
+  });
+}
+
+// ---------- temporary effects (morning meeting, rival campaigns) ----------
+function buffMul(kind) {
+  let m = 1;
+  for (const b of S.buffs || []) if (b.end > S.t && b[kind] !== undefined) m *= b[kind];
+  return m;
+}
+function addBuff(b, secs) { S.buffs = (S.buffs || []).filter(x => x.end > S.t); S.buffs.push({ ...b, end: S.t + secs }); }
+
+// ---------- Big Coffee reacts to you ----------
+const RIVAL_CAMPS = {
+  app:      { name: 'Loyalty app', icon: '📱', pull: 1.3, q: 0,   msg: '🐙 BIG COFFEE LAUNCHED A LOYALTY APP · THEY TAKE MORE OF YOUR CUSTOMERS FOR 10 MIN' },
+  pricewar: { name: 'Price war',   icon: '💸', pull: 1.6, q: 0,   msg: '🐙 YOUR SUCCESS ANNOYED BIG COFFEE · PRICE WAR FOR 10 MIN' },
+  reserve:  { name: 'Reserve',     icon: '🥇', pull: 1.2, q: 0.6, msg: '🐙 BIG COFFEE COPIED YOU WITH "RESERVE" SPECIALTY COFFEE · 10 MIN' },
+};
+const campaign = () => (S.rival && S.rival.camp && S.rival.camp.end > S.t) ? RIVAL_CAMPS[S.rival.camp.kind] : null;
+function tickCampaign() {
+  const R_ = S.rival; if (!R_ || !R_.branches.length) return;
+  if (!R_.campNext) R_.campNext = S.t + 900 + Math.random() * 600;
+  if (R_.camp && S.t > R_.camp.end) { R_.camp = null; if (!silent) toast('🐙 BIG COFFEE\'S CAMPAIGN IS OVER'); }
+  if (!R_.camp && S.t > R_.campNext) {
+    const top = Math.max(...S.cafes.map(c => repPct(c)));
+    let kind = 'app';
+    if (S.cafes.some(c => c.type === 'specialty') && Math.random() < 0.6) kind = 'reserve';
+    if (top >= 85) kind = 'pricewar';
+    R_.camp = { kind, end: S.t + 600 };
+    R_.campNext = S.t + 1500 + Math.random() * 900;
+    if (!silent) toast(RIVAL_CAMPS[kind].msg, true);
+  }
+}
+
+// ---------- bank & loans ----------
+const LOAN_RATE = 0.15, LOAN_TIME = 3 * 3600, LOAN_GRACE = 3600;
+const loanLimit = () => Math.max(5000, Math.round(companyValue() * 0.3 / 1000) * 1000);
+const owed = () => S.loan ? Math.round(S.loan.owed) : 0;
+function takeLoan(amount, auto) {
+  const L = S.loan || (S.loan = { owed: 0, due: 0, late: 0, warned: false });
+  if (L.owed <= 0) { L.due = S.t + LOAN_TIME; L.late = 0; L.warned = false; }
+  L.owed += amount * (1 + LOAN_RATE + (auto ? 0.05 : 0));
+  S.money += amount;
+}
+function repay(amount) {
+  const L = S.loan; if (!L) return;
+  amount = Math.min(amount, L.owed, Math.max(0, S.money));
+  S.money -= amount; L.owed -= amount;
+  if (L.owed < 1) S.loan = null;
+}
+function tickBank(dt) {
+  if (S.money < 0) {
+    const need = Math.ceil((-S.money + 3000) / 1000) * 1000;
+    takeLoan(need, true);
+    if (!silent) toast(`🏦 YOU RAN OUT OF MONEY · THE BANK LENT YOU ${fmt(need)} KČ · YOU OWE ${fmt(owed())} KČ`, true);
+  }
+  const L = S.loan; if (!L || L.owed <= 0) return;
+  if (!L.warned && L.due - S.t < 900 && !silent) { L.warned = true; toast(`🏦 YOUR LOAN IS DUE IN 15 MIN · ${fmt(owed())} KČ · TAP YOUR MONEY TO REPAY`, true); }
+  if (S.t > L.due) {
+    L.late += dt;
+    L.owed *= 1 + 0.00005 * dt;          // about +3% every 10 minutes late
+    if (L.late > LOAN_GRACE) seize();
+  }
+}
+function seize() {           // the bank takes something to cover an unpaid loan
+  const L = S.loan; let msg;
+  if (S.cafes.length > 1) {
+    let wi = 1;
+    S.cafes.forEach((c, i) => { if (i > 0 && salesRate(c) < salesRate(S.cafes[wi])) wi = i; });
+    const c = S.cafes[wi];
+    const worth = (CAFE_PRICES[wi] || CAFE_PRICES[CAFE_PRICES.length - 1]) + Object.entries(c.equip).reduce((a, [k, l]) => a + EQUIP[k].levels.slice(1, l + 1).reduce((s, x) => s + x.cost, 0), 0);
+    S.cafes.splice(wi, 1); CC = 0;
+    S.stats.invested = Math.max(0, S.stats.invested - worth);
+    if (S.roastery) Object.assign(S.roastery.van, { st: 'home', pos: 0, timer: 0, target: null });
+    if (S.warehouse) Object.assign(S.warehouse.van, { st: 'home', pos: 0, timer: 0, target: null });
+    L.owed -= worth * 0.5; msg = `🏦 THE BANK TOOK ${c.name.toUpperCase()} FOR YOUR UNPAID LOAN`;
+    if (panelKind === 'cafe' && !silent) closePanel();
+  } else {
+    const c = S.cafes[0], lost = [];
+    while (L.owed > 0) {
+      let best = null, bc = 0;
+      for (const [k, l] of Object.entries(c.equip)) if (l > 0 && EQUIP[k].levels[l].cost > bc) { bc = EQUIP[k].levels[l].cost; best = k; }
+      if (!best) break;
+      c.equip[best]--; L.owed -= bc * 0.5; S.stats.invested = Math.max(0, S.stats.invested - bc); lost.push(EQUIP[best].levels[c.equip[best] + 1].label);
+    }
+    msg = lost.length ? `🏦 THE BANK TOOK YOUR ${lost.join(', ').toUpperCase()}` : '🏦 THE BANK GAVE YOU MORE TIME — PLEASE PAY';
+  }
+  if (L.owed <= 0) { S.money += -L.owed; S.loan = null; }
+  else { L.due = S.t + LOAN_TIME; L.late = 0; L.warned = false; }
+  if (!silent) { toast(msg, true); save(); }
+}
+function bankModal() {
+  const L = S.loan, o = owed(), room = Math.max(0, loanLimit() - o);
+  const amounts = [5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000].filter(a => a <= room).slice(-3);
+  const dueTxt = L ? (S.t > L.due ? `<b style="color:#c96a4a">LATE · the bank takes ${S.cafes.length > 1 ? 'a café' : 'equipment'} in ${fmtDur(L.due + LOAN_GRACE - S.t)}</b>` : `due in ${fmtDur(L.due - S.t)}`) : '';
+  showModal(`<h2>🏦 BANK</h2>
+    <div class="stats"><div><b>${fmt(S.money)}</b><span>Kč cash</span></div><div><b>${fmt(o)}</b><span>Kč you owe</span></div></div>
+    ${L ? `<p>${dueTxt}</p><div class="row" style="gap:8px"><button class="btn" data-pay="all" ${S.money < o ? 'disabled' : ''}>Repay all</button><button class="btn ghost" data-pay="half" ${S.money < 1 ? 'disabled' : ''}>Repay ${fmt(Math.min(Math.max(0, S.money), Math.ceil(o / 2)))} Kč</button></div>` : '<p>No loans. Borrow to grow faster — but pay it back in 3 hours, or the bank takes something.</p>'}
+    ${amounts.length ? `<div class="lbl" style="margin-top:14px">BORROW · PAY BACK +15% WITHIN 3 H</div><div class="row" style="gap:8px;flex-wrap:wrap">${amounts.map(a => `<button class="btn ghost" data-loan="${a}">+${fmt(a)} Kč</button>`).join('')}</div>` : '<p style="font-size:12px">The bank won\'t lend you more right now.</p>'}
+    <button class="btn ghost" data-x style="margin-top:12px">Close</button>`, m => {
+    m.querySelector('[data-x]').onclick = hideModal;
+    m.querySelectorAll('[data-loan]').forEach(b => b.onclick = () => { takeLoan(+b.dataset.loan, false); Sound.sfx('buy'); toast(`🏦 BORROWED ${fmt(+b.dataset.loan)} KČ · PAY BACK ${fmt(owed())} KČ`); save(); bankModal(); });
+    m.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => { repay(b.dataset.pay === 'all' ? owed() : Math.ceil(owed() / 2)); Sound.sfx('success'); toast(S.loan ? 'PART OF THE LOAN REPAID' : 'LOAN REPAID · THE BANK LIKES YOU'); save(); bankModal(); });
+  });
+}
+$('#money-pill').onclick = () => { if (!VIEW) bankModal(); };
+
+// ---------- chapters ----------
+const CHAPTERS = [
+  { from: 0,  name: 'The first month',        text: 'Keep SGØK alive and turn it into a real café: real coffee, a menu, your first barista.' },
+  { from: 7,  name: 'Your own roast',         text: 'Stop buying coffee. Build a roastery, open a second café and supply them yourself.' },
+  { from: 13, name: 'Beat Big Coffee',        text: 'Big Coffee wants Brno. Grow to 3+ cafés, serve better coffee and push their branches out.' },
+  { from: 23, name: 'Praha',                  text: 'Brno is yours. Now take your chain to the capital.' },
+  { from: 26, name: 'Bratislava & beyond',    text: 'A chain across two countries. Become the biggest coffee company around.' },
+];
+const chapterIdx = (g = S.goal) => CHAPTERS.filter(c => c.from <= g).length - 1;
+function afterGoal() {
+  const ch = CHAPTERS.findIndex(c => c.from === S.goal);
+  if (ch > 0) setTimeout(() => showModal(`<h2>CHAPTER ${ch + 1}</h2><p style="font-size:20px;letter-spacing:.14em;color:var(--ink)">${CHAPTERS[ch].name.toUpperCase()}</p><p>${CHAPTERS[ch].text}</p><button class="btn" data-ok>Let's go</button>`, m => { Sound.sfx('success'); m.querySelector('[data-ok]').onclick = hideModal; }), 600);
+}
+const chipEl = $('#goalchip');
+chipEl.onclick = () => panelKind === 'goals' ? closePanel() : openPanel('goals');
+function renderChip() {
+  const g = GOALS[S.goal], show = S.tut >= 5 && !VIEW && !!g;
+  chipEl.classList.toggle('hidden', !show);
+  if (!show) return;
+  const p = Math.max(0, Math.min(1, g.p(S, G)));
+  put('chipT', chipEl.querySelector('small'), 'text', `CHAPTER ${chapterIdx() + 1} · ${CHAPTERS[chapterIdx()].name.toUpperCase()}`);
+  put('chipG', chipEl.querySelector('b'), 'text', p >= 1 ? `✓ ${g.text} — claim!` : g.text);
+  chipEl.querySelector('.bar i').style.width = (p * 100).toFixed(1) + '%';
+  chipEl.classList.toggle('done', p >= 1);
+}
+
+// ---------- the counter: serve customers yourself ----------
+const RUSH_LEN = 75, RUSH_COOL = 180;
+const INGR = { shot: ['☕', 'SHOT'], milk: ['🥛', 'MILK'], foam: ['☁️', 'FOAM'], choco: ['🍫', 'CHOCO'], water: ['💧', 'WATER'], ice: ['🧊', 'ICE'], syrup: ['✨', 'SYRUP'] };
+const RECIPES = {
+  espresso: { shot: 1 }, americano: { shot: 1, water: 1 }, cappuccino: { shot: 1, foam: 1 }, latte: { shot: 1, milk: 1 }, flatwhite: { shot: 2, milk: 1 },
+  mocha: { shot: 1, milk: 1, choco: 1 }, hotchoc: { milk: 1, choco: 1 }, coldbrew: { shot: 2, ice: 1 }, icedlatte: { shot: 1, milk: 1, ice: 1 },
+  punch: { syrup: 1, water: 1 }, gingerlatte: { shot: 1, milk: 1, syrup: 1 }, pumpkin: { shot: 1, milk: 1, syrup: 1 }, tonic: { shot: 1, ice: 1, syrup: 1 },
+  lemonade: { water: 1, ice: 1, syrup: 1 }, eastercap: { shot: 1, foam: 1, syrup: 1 }, rosemocha: { shot: 1, milk: 1, choco: 1, syrup: 1 },
+};
+const recipeOf = id => RECIPES[id] || { shot: DRINKS[id].shots || 1 };
+const recipeTxt = r => Object.entries(r).map(([k, n]) => INGR[k][0].repeat(n)).join('');
+const sameCup = (a, b) => Object.keys(INGR).every(k => (a[k] || 0) === (b[k] || 0));
+const PATIENCE = { students: 1.1, tourists: 1, office: 0.75, families: 1.2, teens: 1.4, homies: 0.9 };
+const playEl = $('#play');
+let RUSH = null;
+const rushReadyIn = () => Math.max(0, (S.rushReady || 0) - S.t);
+function openCounter(i = CC) {
+  if (RUSH || VIEW) return;
+  if (rushReadyIn() > 0) { toast(`YOUR BARISTA ARMS NEED A REST · READY IN ${fmtDur(rushReadyIn())}`, true); return; }
+  closePanel(); hideModal(); CC = i;
+  const c = C(), ids = Object.entries(c.menu).filter(([k, m]) => m.on && drinkAvailable(k, c)).map(([k]) => k);
+  const used = Object.keys(INGR).filter(k => ids.some(id => recipeOf(id)[k]));
+  RUSH = { ci: i, t: RUSH_LEN, queue: [], cup: {}, served: 0, came: 0, tips: 0, money: 0, lost: 0, wrong: 0, combo: 0, best: 0, spawn: 0.6, used, rep0: c.rep, id: 0, msg: '', msgT: 0 };
+  playEl.innerHTML = `<div class="rush">
+    <div class="rtop"><b>${esc(c.name)} · COUNTER</b><span data-r="time"></span><span data-r="score"></span><button class="btn ghost" data-r="quit">Close</button></div>
+    <div class="queue" data-r="queue"></div>
+    <div class="rbottom"><div class="cup"><small>YOUR CUP</small><div data-r="cup"></div><small data-r="shelf"></small></div>
+      <div class="ingr">${used.map(k => `<button class="btn" data-in="${k}"><i>${INGR[k][0]}</i>${INGR[k][1]}</button>`).join('')}</div>
+      <div class="acts"><button class="btn ghost" data-r="trash">🗑 Trash</button><button class="btn serve" data-r="serve">Serve →</button></div></div>
+    <div class="rmsg" data-r="msg"></div></div>`;
+  playEl.classList.remove('hidden');
+  const q = k => playEl.querySelector(`[data-r=${k}]`);
+  playEl.querySelectorAll('[data-in]').forEach(b => b.onclick = () => addIngr(b.dataset.in));
+  q('trash').onclick = () => { RUSH.cup = {}; Sound.sfx('click'); drawRush(); };
+  q('serve').onclick = serveCup;
+  q('quit').onclick = () => endRush(true);
+  Sound.sfx('success');
+  drawRush();
+}
+function rushMsg(t, bad) { RUSH.msg = t; RUSH.msgT = 1.6; RUSH.msgBad = !!bad; }
+function addIngr(k) {
+  const c = C(), cup = RUSH.cup;
+  if (k === 'shot' && c.shelf < 1) { rushMsg('NO COFFEE ON THE SHELF!', true); Sound.sfx('warn'); return; }
+  if ((cup[k] || 0) >= (k === 'shot' ? 3 : 1)) return;
+  if (k === 'shot') c.shelf -= 1;
+  cup[k] = (cup[k] || 0) + 1; Sound.sfx('click'); drawRush();
+}
+function serveCup() {
+  const R_ = RUSH, c = C();
+  if (!Object.keys(R_.cup).length) return;
+  const i = R_.queue.findIndex(x => sameCup(R_.cup, recipeOf(x.drink)));
+  if (i < 0) { R_.wrong++; R_.combo = 0; c.rep = Math.max(0.4, c.rep - 0.003); rushMsg('NOBODY ORDERED THAT 😬', true); Sound.sfx('warn'); R_.cup = {}; drawRush(); return; }
+  const x = R_.queue.splice(i, 1)[0], d = DRINKS[x.drink], price = c.menu[x.drink].price;
+  R_.combo++; R_.best = Math.max(R_.best, R_.combo);
+  const tip = Math.round(price * (0.15 + 0.5 * (x.pat / x.max)) * (x.seg === 'homies' ? 2 : 1) * (1 + Math.min(0.5, (R_.combo - 1) * 0.05)));
+  const extraCost = d.extra - (R_.cup.shot ? 0 : 0);
+  S.money += price + tip - extraCost; R_.money += price + tip - extraCost; R_.tips += tip; R_.served++;
+  S.stats.cups++; S.stats.earned += price + tip; S.stats.sold[x.drink] = (S.stats.sold[x.drink] || 0) + 1;
+  if (d.tags.includes('milk')) S.stats.milk++;
+  if (x.seg === 'homies') S.stats.homies++;
+  S.stats.served = (S.stats.served || 0) + 1;
+  c.rep = Math.min(1.4, c.rep + 0.003);
+  rushMsg(`+${fmt(price)} Kč  ·  TIP +${fmt(tip)}${R_.combo >= 3 ? `  ·  ${R_.combo}× COMBO` : ''}`);
+  Sound.sfx(tip > price * 0.4 ? 'tip' : 'sale');
+  R_.cup = {}; drawRush();
+}
+function tickRush(dt) {
+  const R_ = RUSH, c = S.cafes[R_.ci]; if (!c) { endRush(true); return; }
+  R_.t -= dt; R_.msgT -= dt;
+  R_.spawn -= dt;
+  if (R_.spawn <= 0 && R_.t > 4 && R_.queue.length < 4) {
+    const [drink, seg] = pickSale(c);
+    if (drink) { const max = 15 * (PATIENCE[seg] || 1) * (1 + 0.08 * c.equip.decor); R_.queue.push({ id: ++R_.id, drink, seg, pat: max, max }); R_.came++; }
+    const dem = Math.min(2.5, rawDemand(c) * 3);
+    R_.spawn = (4.6 - dem) * (0.75 + Math.random() * 0.5);
+  }
+  for (const x of [...R_.queue]) {
+    x.pat -= dt;
+    if (x.pat <= 0) { R_.queue.splice(R_.queue.indexOf(x), 1); R_.lost++; R_.combo = 0; c.rep = Math.max(0.4, c.rep - 0.006); rushMsg(`${SEGMENTS[x.seg].icon} LEFT WITHOUT COFFEE`, true); Sound.sfx('warn'); }
+  }
+  if (R_.t <= 0) { endRush(false); return; }
+  drawRush();
+}
+function drawRush() {
+  const R_ = RUSH, c = S.cafes[R_.ci], q = k => playEl.querySelector(`[data-r=${k}]`);
+  q('time').textContent = `⏱ ${Math.ceil(R_.t)}s`;
+  q('score').textContent = `${R_.served} served · +${fmt(R_.money)} Kč`;
+  const sig = R_.queue.map(x => x.id).join();
+  if (q('queue').dataset.sig !== sig) {
+    q('queue').dataset.sig = sig;
+    q('queue').innerHTML = R_.queue.length ? R_.queue.map(x => `<div class="cust" data-id="${x.id}"><span class="av">${SEGMENTS[x.seg].icon}</span><b>${DRINKS[x.drink].name}</b><small>${recipeTxt(recipeOf(x.drink))}</small><div class="bar"><i></i></div></div>`).join('') : '<div class="hint" style="color:#f6ecd9aa">Waiting for customers…</div>';
+  }
+  R_.queue.forEach(x => { const el = q('queue').querySelector(`[data-id="${x.id}"] .bar i`); if (el) { const f = x.pat / x.max; el.style.width = (f * 100) + '%'; el.style.background = f < 0.3 ? '#c96a4a' : f < 0.6 ? '#e0a43a' : '#7fae6a'; } });
+  q('cup').textContent = Object.keys(R_.cup).length ? recipeTxt(R_.cup) : '—';
+  q('shelf').textContent = `${Math.floor(c.shelf)} shots on the shelf`;
+  const m = q('msg'); m.textContent = R_.msgT > 0 ? R_.msg : ''; m.classList.toggle('bad', !!R_.msgBad);
+}
+function endRush(quit) {
+  const R_ = RUSH; RUSH = null;
+  playEl.classList.add('hidden'); playEl.innerHTML = '';
+  if (!R_) return;
+  if (R_.served + R_.lost + R_.wrong === 0 && quit) return;      // closed right away: no cooldown
+  S.rushReady = S.t + RUSH_COOL;
+  const total = R_.served + R_.lost, stars = total ? (R_.served / total >= 0.9 && R_.wrong <= 1 ? 3 : R_.served / total >= 0.65 ? 2 : 1) : 0;
+  S.stats.rushes = (S.stats.rushes || 0) + 1; S.stats.bestRush = Math.max(S.stats.bestRush || 0, R_.served);
+  const c = S.cafes[R_.ci], drep = c ? Math.round((repPct(c) - Math.round(R_.rep0 / 1.17 * 100))) : 0;
+  save();
+  showModal(`<h2>${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</h2><p>${quit ? 'You closed the counter.' : 'Rush is over!'}</p>
+    <div class="stats"><div><b>${R_.served}</b><span>Served</span></div><div><b>+${fmt(R_.money)}</b><span>Kč incl. ${fmt(R_.tips)} tips</span></div></div>
+    <p style="font-size:12px">${R_.lost} walked out · best combo ${R_.best}× · ${drep >= 0 ? '+' : ''}${drep}% reputation<br>The counter is ready again in ${fmtDur(RUSH_COOL)}.</p>
+    <button class="btn" data-ok>Back to the city</button>`, m => { Sound.sfx(stars >= 2 ? 'success' : 'click'); m.querySelector('[data-ok]').onclick = hideModal; });
+}
+$('#serve-btn').onclick = () => { if (S.cafes.length > 1 && panelKind !== 'cafe') { pickCafeForCounter(); return; } openCounter(panelKind === 'cafe' ? CC : 0); };
+function pickCafeForCounter() {
+  showModal(`<h2>WHICH COUNTER?</h2><div style="text-align:left">${S.cafes.map((c, i) => `<div class="rs"><div><b>${esc(c.name)}</b><small>${Math.floor(c.shelf)} shots · ${repPct(c)}% rep</small></div><button class="btn" data-ci="${i}">Serve here</button></div>`).join('')}</div><button class="btn ghost" data-x>Close</button>`, m => {
+    m.querySelector('[data-x]').onclick = hideModal;
+    m.querySelectorAll('[data-ci]').forEach(b => b.onclick = () => { hideModal(); openCounter(+b.dataset.ci); });
+  });
+}
+
+// ---------- roast by hand ----------
+let HAND = null;
+function handRoast() {
+  const r = R(); if (!r || HAND) return;
+  const batch = rBatch(), parts = blendParts(r.blend);
+  if (!parts.length || !parts.every(([o, f]) => (r.green[o] || 0) >= batch * f - 1e-6)) { toast('NOT ENOUGH GREEN BEANS FOR A BATCH', true); return; }
+  if (r.roasted + batch > rRoastCap()) { toast('THE ROASTED STORE IS FULL', true); return; }
+  closePanel();
+  const target = 0.28 + r.blend.roast / 6 * 0.6;
+  HAND = { p: 0, target, done: false, crack: false };
+  playEl.innerHTML = `<div class="rush roast"><div class="rtop"><b>ROAST BY HAND · ${blendName(r.blend).toUpperCase()}</b><span data-h="temp"></span><button class="btn ghost" data-h="quit">Cancel</button></div>
+    <div class="bean" data-h="bean"></div>
+    <div class="track"><div class="zone" style="left:${(target - 0.05) * 100}%;width:10%"></div><div class="needle" data-h="needle"></div>
+      <span style="left:0">GREEN</span><span style="left:30%">YELLOW</span><span style="left:58%">BROWN</span><span style="left:86%">DARK</span></div>
+    <p class="hint" style="color:#f6ecd9cc;text-align:center">Drop the beans when the needle is in the gold zone (${ROASTS[r.blend.roast]}). Perfect timing = much better coffee.</p>
+    <button class="btn serve" data-h="drop" style="align-self:center;min-width:220px">DROP THE BEANS</button></div>`;
+  playEl.classList.remove('hidden');
+  playEl.querySelector('[data-h=drop]').onclick = () => finishHand(false);
+  playEl.querySelector('[data-h=quit]').onclick = () => { HAND = null; playEl.classList.add('hidden'); playEl.innerHTML = ''; };
+}
+function beanColor(p) {
+  const stops = [[0, [142, 168, 92]], [0.3, [214, 190, 110]], [0.55, [168, 110, 60]], [0.8, [92, 56, 32]], [1, [30, 20, 14]]];
+  for (let i = 1; i < stops.length; i++) if (p <= stops[i][0]) { const [a, ca] = stops[i - 1], [b, cb] = stops[i], f = (p - a) / (b - a); return `rgb(${ca.map((v, k) => Math.round(v + (cb[k] - v) * f)).join(',')})`; }
+  return 'rgb(30,20,14)';
+}
+function tickHand(dt) {
+  const H = HAND; H.p += dt / 13 * (0.7 + H.p * 0.6);
+  if (!H.crack && H.p > 0.5) { H.crack = true; Sound.sfx('roast'); }
+  if (H.p >= 1) { finishHand(true); return; }
+  playEl.querySelector('[data-h=needle]').style.left = (H.p * 100) + '%';
+  playEl.querySelector('[data-h=bean]').style.background = beanColor(H.p);
+  playEl.querySelector('[data-h=temp]').textContent = `${Math.round(90 + H.p * 140)}°C${H.crack ? ' · first crack!' : ''}`;
+  if (Math.random() < dt * (2 + H.p * 6)) Sound.sfx('roast');
+}
+function finishHand(burnt) {
+  const H = HAND; HAND = null; playEl.classList.add('hidden'); playEl.innerHTML = '';
+  const r = R(); if (!H || !r) return;
+  const batch = rBatch(), parts = blendParts(r.blend);
+  if (!parts.every(([o, f]) => (r.green[o] || 0) >= batch * f - 1e-6)) return;
+  for (const [o, f] of parts) r.green[o] = Math.max(0, r.green[o] - batch * f);
+  const err = burnt ? 1 : Math.abs(H.p - H.target);
+  const [bonus, word] = err < 0.025 ? [0.7, 'PERFECT ROAST'] : err < 0.05 ? [0.4, 'GREAT ROAST'] : err < 0.1 ? [0.1, 'OKAY ROAST'] : burnt ? [-1, 'BURNT!'] : [-0.4, 'BAD ROAST'];
+  const q = Math.max(0.5, Math.min(5, blendQuality(r.blend) + bonus));
+  r.roastedQ = mixQ(r.roasted, r.roastedQ, batch, q); r.roasted += batch; S.stats.batches++; S.stats.handRoasts = (S.stats.handRoasts || 0) + 1;
+  save();
+  showModal(`<h2>${word}</h2><p>${batch} portions of ${blendName(r.blend)} at</p><div style="font-size:22px;margin:6px 0 14px">${beans(q)}</div><p style="font-size:12px">${bonus > 0 ? `+${bonus}★ better than the machine.` : 'The machine would have done better this time.'}</p><button class="btn" data-ok>Nice</button>`, m => { Sound.sfx(bonus > 0 ? 'success' : 'warn'); m.querySelector('[data-ok]').onclick = () => { hideModal(); openPanel('roastery', 'roast'); }; });
+}
+
+// ---------- morning meeting: a few decisions with consequences ----------
+const pickStaff = () => { const all = S.cafes.flatMap(c => c.staff); return all.length ? STAFF.find(s => s.id === all[Math.floor(Math.random() * all.length)]) : null; };
+const MEETING = [
+  { id: 'milk', when: () => S.cafes.some(c => c.equip.milk), title: '🥛 The milk delivery is late', text: 'The dairy truck broke down. No fresh milk until noon.',
+    a: { t: 'Buy milk at the shop (−900 Kč)', fx: () => { S.money -= 900; return 'Milk drinks are saved.'; } },
+    b: { t: 'Skip milk drinks for 30 min', fx: () => { addBuff({ milk: 0.05 }, 1800); return 'Milk drinks are off for 30 minutes.'; } } },
+  { id: 'flu', when: () => S.cafes.some(c => c.staff.length), title: '🤧 A barista is sick', text: () => `${(pickStaff() || { name: 'Your barista' }).name} called in with the flu.`,
+    a: { t: 'Pay a stand-in (−1 500 Kč)', fx: () => { S.money -= 1500; return 'A stand-in covers the shift.'; } },
+    b: { t: 'Manage without them', fx: () => { addBuff({ service: 0.8 }, 1800); return 'Service is 20% slower for 30 minutes.'; } } },
+  { id: 'blogger', title: '📸 A food blogger is in town', text: 'She asks for free drinks for a review.',
+    a: { t: 'Treat her (−400 Kč)', fx: () => { S.money -= 400; if (Math.random() < 0.75) { S.cafes.forEach(c => c.rep = Math.min(1.4, c.rep + 0.06)); return 'Great review! Reputation up everywhere.'; } S.cafes.forEach(c => c.rep = Math.max(0.4, c.rep - 0.03)); return 'She hated the cups. Ouch — reputation down.'; } },
+    b: { t: 'Politely say no', fx: () => 'Nothing happens.' } },
+  { id: 'pricewar', when: () => S.rival && S.rival.branches.length, title: '🐙 Big Coffee runs a 2-for-1 deal', text: 'Their branch is giving away coffee this morning.',
+    a: { t: 'Match it: cheaper prices for 30 min', fx: () => { addBuff({ rival: 0.5, fair: 1.25, margin: 0.85 }, 1800); return 'You keep your customers, but earn less per cup.'; } },
+    b: { t: 'Ignore them', fx: () => { addBuff({ rival: 1.5 }, 1800); return 'They take more of your customers for 30 minutes.'; } } },
+  { id: 'landlord', title: '🏠 The landlord has an offer', text: 'Pay part of the rent upfront and get a discount.',
+    a: { t: () => `Pay ${fmt(meetRent())} Kč now`, fx: () => { S.money -= meetRent(); addBuff({ rent: 0.6 }, 7200); return 'Rent is 40% lower for 2 hours.'; } },
+    b: { t: 'No thanks', fx: () => 'Rent stays as it is.' } },
+  { id: 'festival', title: '🎪 A street festival needs a coffee stand', text: 'Lots of people, but the stand costs money.',
+    a: { t: () => `Rent a stand (−${fmt(meetStand())} Kč)`, fx: () => { S.money -= meetStand(); addBuff({ demand: 1.35 }, 1200); return '35% more customers for 20 minutes.'; } },
+    b: { t: 'Stay at home', fx: () => 'A quiet day.' } },
+  { id: 'machine', title: '🔧 The espresso machine makes weird noises', text: 'Could be nothing. Could be the pump.',
+    a: { t: 'Call the technician (−1 200 Kč)', fx: () => { S.money -= 1200; return 'Fixed. Purrs like a cat.'; } },
+    b: { t: 'Hope for the best', fx: () => { if (Math.random() < 0.5) { addBuff({ service: 0.65 }, 1800); return 'It broke down. Service is much slower for 30 minutes.'; } return 'Lucky — it was nothing.'; } } },
+  { id: 'students', title: '🎓 The students\' union wants a discount card', text: 'They promise to send everyone your way.',
+    a: { t: 'Agree for an hour', fx: () => { addBuff({ seg_students: 1.6, margin: 0.92 }, 3600); return 'Students flood in, each cup earns a bit less.'; } },
+    b: { t: 'No discounts', fx: () => 'Students go elsewhere today.' } },
+  { id: 'noise', title: '🔊 A neighbour complains about noise', text: 'Your terrace kept him awake.',
+    a: { t: 'Close the terrace early', fx: () => { addBuff({ demand: 0.9 }, 1800); S.cafes.forEach(c => c.rep = Math.min(1.4, c.rep + 0.02)); return 'Fewer customers for a while, but the street likes you.'; } },
+    b: { t: 'Ignore him', fx: () => { S.cafes.forEach(c => c.rep = Math.max(0.4, c.rep - 0.03)); return 'He left a 1-star review. Reputation down.'; } } },
+  { id: 'magazine', title: '📰 A coffee magazine wants an interview', text: 'They can come with a photographer — for a fee.',
+    a: { t: 'Full photo shoot (−2 000 Kč)', fx: () => { S.money -= 2000; S.cafes.forEach(c => c.rep = Math.min(1.4, c.rep + 0.07)); return 'Beautiful article. Reputation up a lot.'; } },
+    b: { t: 'Quick phone interview', fx: () => { S.cafes.forEach(c => c.rep = Math.min(1.4, c.rep + 0.02)); return 'A small mention. Reputation up a little.'; } } },
+  { id: 'beans', when: () => !!S.roastery, title: '🌱 Green bean prices are rising', text: 'Your importer says prices go up next week.',
+    a: { t: 'Stock up: 2 sacks now', fx: () => { const o = blendParts(R().blend)[0]?.[0] || 'house'; let n = 0; for (let k = 0; k < 2; k++) if (buySack(o, true)) n++; return n ? `Bought ${n} sack${n > 1 ? 's' : ''} at the old price.` : 'No room or money for more sacks.'; } },
+    b: { t: 'Wait and see', fx: () => 'You keep your cash.' } },
+  { id: 'rain', title: '☔ Rain all morning', text: 'People hide inside. An umbrella stand could pull them into yours.',
+    a: { t: 'Umbrellas at the door (−700 Kč)', fx: () => { S.money -= 700; addBuff({ demand: 1.15 }, 1800); return '15% more customers for 30 minutes.'; } },
+    b: { t: 'Do nothing', fx: () => 'Some people walk past.' } },
+];
+const meetRent = () => Math.round(cityCost(S) * 3600 * 0.35 / 100) * 100;
+const meetStand = () => Math.max(1000, Math.round(salesRate(S.cafes[0]) * 60 * 60 * 0.5 / 100) * 100);
+const MEET_EVERY = 5 * 3600 * 1000;
+function meetingDue() { return S.tut >= TUT_STEPS.length && feat('staff') && Date.now() - (S.meetAt || 0) > MEET_EVERY; }
+function morningMeeting() {
+  S.meetAt = Date.now();
+  const pool = MEETING.filter(m => !m.when || m.when()).sort(() => Math.random() - 0.5).slice(0, 2);
+  const val = (v) => typeof v === 'function' ? v() : v;
+  const show = (k, log) => {
+    if (k >= pool.length) {
+      showModal(`<h2>☀️ GOOD MORNING</h2><p>Your decisions:</p><div style="text-align:left">${log.map(l => `<div class="rs"><div><b>${l[0]}</b><small>${l[1]}</small></div></div>`).join('')}</div><button class="btn" data-ok>Open the cafés</button>`, m => { m.querySelector('[data-ok]').onclick = hideModal; });
+      save(); return;
+    }
+    const M = pool[k];
+    showModal(`<h2>MORNING MEETING ${k + 1}/${pool.length}</h2><p style="font-size:17px;color:var(--ink)">${M.title}</p><p>${val(M.text)}</p>
+      <button class="btn" data-a>${val(M.a.t)}</button><button class="btn ghost" data-b>${val(M.b.t)}</button>`, m => {
+      Sound.sfx('click');
+      m.querySelector('[data-a]').onclick = () => show(k + 1, [...log, [M.title, M.a.fx()]]);
+      m.querySelector('[data-b]').onclick = () => show(k + 1, [...log, [M.title, M.b.fx()]]);
+    });
+  };
+  show(0, []);
+}
+let meetT = 0;
+function tickMeta(dt) {
+  meetT += dt; if (meetT < 2) return; meetT = 0;
+  if (!RUSH && !HAND && !VIEW && modal.classList.contains('hidden') && !panelKind && !currentStep() && meetingDue()) morningMeeting();
+  if (S.tut >= TUT_STEPS.length && !(S.seen || {}).counter && !currentStep()) { S.seen = { ...(S.seen || {}), counter: 1 }; S.coach.push({ f: 'counter', i: 0 }); }
+}
+
 // ---------- main loop ----------
 let last = performance.now(), acc = 0, saveT = 0, panelT = 0, histT = 0;
 function frame(now) {
   const dt = Math.min(0.25, (now - last) / 1000); last = now;
   if (S.speed > 0) { acc += dt * S.speed; while (acc >= 0.1) { tick(0.1); acc -= 0.1; } }
-  renderMap(dt, S.speed ? acc : 0); renderHUD(dt); renderCoach(); renderReceipts();
+  if (RUSH) tickRush(dt); if (HAND) tickHand(dt);
+  renderMap(dt, S.speed ? acc : 0); renderHUD(dt); renderCoach(); renderReceipts(); tickMeta(dt);
   histT += dt; if (histT > 60) { histT = 0; histLong(); histPrune(); checkSeason(); }
   if (Date.now() - lastPush > 30000) syncNow();
   panelT += dt; if (panelUpdate && panelT > 0.3) { panelT = 0; panelUpdate(); }
@@ -2386,5 +2799,7 @@ cloudBoot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__beanies = { get S() { return S; }, tick, rawDemand, serviceCap, salesRate, catchUp, startVisit, endVisit, setWeather: w => { WEATHER = w; },
   switchCity: id => switchCity(id), cityPicker, checkSeason, setSeason: x => { SEASON = x; }, get SEASON() { return SEASON; }, setEvent: id => { S.event = { id, end: S.t + 60 }; fx.event(EVENTS.find(e => e.id === id)); },
+  __mkRoast: () => { S.roastery = newRoastery(PLOTS.findIndex((_, k) => !plotUsed(k))); },
+  openCounter, get RUSH() { return RUSH; }, recipeOf, addIngr, serveCup, morningMeeting, bankModal, handRoast, finishHand, get HAND() { return HAND; }, styleModal, takeLoan, seize, owed,
   plotScreen: k => { const c = plotCenter(k); const q = toScreen(c.x, c.y); return [q.x, q.y]; }, cafeScreen: i => { const c = cafePos(S.cafes[i]); const q = toScreen(c.x, c.y); return [q.x, q.y]; } };
 })();

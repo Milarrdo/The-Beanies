@@ -22,6 +22,7 @@
     <div class="city">
       <h1>BRNO</h1>
       <span id="value">VALUE 0 KČ</span>
+      <button id="goalchip" class="hidden"><small></small><b></b><i class="bar"><i></i></i></button>
     </div>
     <div class="hud-right">
       <div class="pill" id="money-pill"><span id="money">0</span><small>KČ</small></div>
@@ -37,6 +38,10 @@
   <div id="event" class="hidden"></div>
 
   <nav id="dock">
+    <button class="dock-btn serve hidden" id="serve-btn" aria-label="Serve">
+      <svg viewBox="0 0 24 24"><path d="M5 8h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 9h1.5a2.5 2.5 0 0 1 0 5H16M7 3c0 1 1 1 1 2M10.5 3c0 1 1 1 1 2" fill="none" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>SERVE</span>
+    </button>
     <button class="dock-btn hidden" id="goals-btn" aria-label="Goals">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke-width="2"/><circle cx="12" cy="12" r="5" fill="none" stroke-width="2"/><circle cx="12" cy="12" r="1.6"/></svg>
       <span>GOALS</span><i class="badge hidden"></i>
@@ -57,6 +62,7 @@
   <div id="receipts" class="hidden"><div class="list"></div><i class="tag">🧾</i></div>
   <div id="toast" class="hidden"></div>
   <div id="panel" class="hidden"></div>
+  <div id="play" class="hidden"></div>
   <div id="modal" class="hidden"></div>
 </div>
 <script src="vendor/supabase.js"></script>
