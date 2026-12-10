@@ -43,12 +43,14 @@ window.BeaniesCloud = (() => {
     return null;
   }
 
-  async function pushSave(S, value, cups) {
+  async function pushSave(S, value, cups, city) {
     if (!user) return false;
     try {
       const now = new Date().toISOString();
       await sb.from('saves').upsert({ user_id: user.id, data: S, updated_at: now });
-      await sb.from('profiles').update({ value: Math.max(0, Math.round(value)), cups, nickname: S.profile.nick, chain: S.profile.chain, updated_at: now }).eq('id', user.id);
+      const row = { value: Math.max(0, Math.round(value)), cups, nickname: S.profile.nick, chain: S.profile.chain, updated_at: now };
+      const { error } = await sb.from('profiles').update({ ...row, city }).eq('id', user.id);
+      if (error) await sb.from('profiles').update(row).eq('id', user.id);   // city column not added yet
       return true;
     } catch (e) { return false; }
   }
@@ -63,11 +65,17 @@ window.BeaniesCloud = (() => {
     if (!user) return null;
     const { data: fr } = await sb.from('friends').select('friend_id').eq('user_id', user.id);
     const ids = [user.id, ...(fr || []).map(f => f.friend_id)];
-    const { data: friends } = await sb.from('profiles').select('id,nickname,chain,value,cups').in('id', ids).order('value', { ascending: false });
-    const { data: global } = await sb.from('profiles').select('id,nickname,chain,value,cups').order('value', { ascending: false }).limit(25);
+    const { data: friends } = await sb.from('profiles').select('*').in('id', ids).order('value', { ascending: false });
+    const { data: global } = await sb.from('profiles').select('*').order('value', { ascending: false }).limit(25);
     return { friends: friends || [], global: global || [], me: user.id };
   }
 
+  async function likeCity(target) {
+    if (!user) return { ok: false };
+    const { data, error } = await sb.rpc('like_city', { target });
+    if (error) return { ok: false, error: error.message };
+    return data;
+  }
   async function addFriend(code) {
     if (!user) return { ok: false, error: 'offline' };
     const { data, error } = await sb.rpc('add_friend', { code });
@@ -91,7 +99,7 @@ window.BeaniesCloud = (() => {
   }
 
   return {
-    init, ensureProfile, pushSave, pullSave, leaderboard, addFriend, linkEmail, signIn,
+    init, ensureProfile, pushSave, pullSave, leaderboard, addFriend, likeCity, linkEmail, signIn,
     get status() { return status; }, get user() { return user; }, get profile() { return profile; },
     get email() { return user && !user.is_anonymous ? (user.email || user.new_email || null) : null; },
   };

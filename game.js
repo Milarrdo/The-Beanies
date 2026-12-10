@@ -25,9 +25,6 @@ const VAN_CAP = [12, 24, 40], VAN_SPEED = [110, 130, 150];
 // map geometry (blocks 140, streets 40, pitch 180)
 const MAP_W = 1640, MAP_H = 1100, P = 180, B = 140;
 const blockX = i => 20 + P * i, blockY = j => 20 + P * j;
-const CAFE = { x: 450, y: 450, door: [450, 540] };
-const PLOTS = [[1, 1], [7, 1], [5, 4], [0, 3]];
-const plotCenter = k => ({ x: blockX(PLOTS[k][0]) + B / 2, y: blockY(PLOTS[k][1]) + B / 2 });
 
 // ---------- routes ----------
 function makeRoute(pts) {
@@ -45,21 +42,72 @@ function pointOn(R, d) {
   for (const s of R.segs) if (d <= s.start + s.len) { const t = (d - s.start) / s.len; return { x: s.x1 + (s.x2 - s.x1) * t, y: s.y1 + (s.y2 - s.y1) * t, ang: s.ang }; }
   const s = R.segs[R.segs.length - 1]; return { x: s.x2, y: s.y2, ang: s.ang };
 }
-const COURIER_ROUTE = makeRoute([[-200, 540], CAFE.door]);
+// ---------- city layout (unique per player, seeded) ----------
+const LANDMARKS = [
+  { id: 'spilberk', name: 'Špilberk',      i: 1, j: 3 },
+  { id: 'petrov',   name: 'Petrov',        i: 3, j: 3 },
+  { id: 'svobody',  name: 'nám. Svobody',  i: 4, j: 2 },
+  { id: 'station',  name: 'Hlavní nádraží',i: 6, j: 4 },
+];
+const PARK_BLOCKS = [[3, 0], [4, 0]];
+const TRAM_Y = 720;                                  // tram line runs along this street
+const TRAM_STOPS = [[300, TRAM_Y], [1020, TRAM_Y], [1500, TRAM_Y]];
+function seededRng(seed) { let s = (seed % 2147483646) + 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+function genLayout(seed) {
+  const taken = new Set([...LANDMARKS.map(l => l.i + ',' + l.j), ...PARK_BLOCKS.map(p => p.join(','))]);
+  let cafe, plots;
+  if (!seed) { cafe = [2, 2]; plots = [[1, 1], [7, 1], [5, 4], [0, 3]]; }
+  else {
+    const r = seededRng(seed), pick = arr => arr.splice(Math.floor(r() * arr.length), 1)[0];
+    const cands = [];
+    for (let j = 1; j <= 3; j++) for (let i = 1; i <= 7; i++) if (!taken.has(i + ',' + j)) cands.push([i, j]);
+    cafe = pick(cands); taken.add(cafe.join(','));
+    const free = [];
+    for (let j = 0; j < 5; j++) for (let i = 0; i < 9; i++) if (!taken.has(i + ',' + j)) free.push([i, j]);
+    plots = []; for (let k = 0; k < 5; k++) plots.push(pick(free));
+  }
+  const cx = blockX(cafe[0]) + B / 2, cy = blockY(cafe[1]) + B / 2;
+  return { seed, cafeBlock: cafe, cafe: { x: cx, y: cy, door: [cx, 180 + 180 * cafe[1]] }, plots };
+}
+let LAYOUT, CAFE, PLOTS, COURIER_ROUTE;
+const plotCenter = (k, L) => { const p = (L || LAYOUT).plots[k]; return { x: blockX(p[0]) + B / 2, y: blockY(p[1]) + B / 2 }; };
+function applyLayout() {
+  LAYOUT = genLayout(S.citySeed); CAFE = LAYOUT.cafe; PLOTS = LAYOUT.plots;
+  COURIER_ROUTE = makeRoute([[-200, CAFE.door[1]], CAFE.door]);
+}
 function roasteryRoute(k) {
-  const [i, j] = PLOTS[k], dx = 90 + 180 * i, dy = 180 + 180 * j, vx = i >= 1 ? 180 * i : 180;
-  return makeRoute([CAFE.door, [vx, 540], [vx, dy], [dx, dy]]);
+  const [i, j] = PLOTS[k], dx = 90 + 180 * i, dy = 180 + 180 * j;
+  let vx = i >= 1 ? 180 * i : 180;
+  if (Math.abs(vx - CAFE.door[0]) < 1) vx += 180;
+  return makeRoute([CAFE.door, [vx, CAFE.door[1]], [vx, dy], [dx, dy]]);
+}
+// location bonus of the café: parks nearby, tram stop, landmarks
+function locationInfo(L, parks) {
+  const c = L.cafe, out = [];
+  let demand = 0, rep = 0;
+  for (const k of parks || []) {
+    const p = plotCenter(k, L), d = Math.hypot(p.x - c.x, p.y - c.y), f = Math.max(0, 1 - d / 800);
+    if (f > 0) { demand += 0.15 * f; rep += 0.04 * f; out.push([`Park ${Math.round(d / 18) * 10} m away`, `+${Math.round(15 * f)}%`]); }
+  }
+  const tram = Math.min(...TRAM_STOPS.map(([x, y]) => Math.hypot(x - c.door[0], y - c.door[1])));
+  if (tram < 400) { const f = 0.1 * (1 - tram / 400); demand += f; out.push(['Tram stop nearby', `+${Math.round(f * 100)}%`]); }
+  for (const l of LANDMARKS) {
+    const d = Math.hypot(blockX(l.i) + B / 2 - c.x, blockY(l.j) + B / 2 - c.y);
+    if (d < 420) { const f = 0.08 * (1 - d / 420); demand += f; out.push([`Near ${l.name}`, `+${Math.round(f * 100)}%`]); }
+  }
+  return { demand, rep, out };
 }
 
 // ---------- state ----------
 function newState() {
   return {
     v: 4, money: 1500, t: 0, speed: 1, feat: [], coach: [], tut: 0,
+    citySeed: 1 + Math.floor(Math.random() * 1e9), parks: [],
     cafe: {
       name: 'SGØK', shelf: 20, q: 1, rep: 0.5, acc: 0,
       menu: { espresso: { on: true, price: 40 } },
       equip: { storage: 0, grinder: 0, espresso: 0, seats: 0, decor: 0, music: 0, milk: 0, choc: 0, cold: 0 },
-      staff: [],
+      staff: [], look: { color: 'red', shape: 'round', awning: false },
     },
     supply: { src: 'automat', auto: true, order: null },
     roastery: null,
@@ -71,7 +119,9 @@ function newState() {
 }
 function fillDefaults() {
   const d = newState();
-  for (const k of ['hist', 'ui', 'pendingFriend', 'profile']) if (S[k] === undefined) S[k] = d[k];
+  for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks']) if (S[k] === undefined) S[k] = d[k];
+  if (S.citySeed === undefined) S.citySeed = 0;   // older saves keep the original layout
+  if (!S.cafe.look) S.cafe.look = d.cafe.look;
 }
 function newRoastery(plot) {
   return {
@@ -86,6 +136,7 @@ try { S = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { S = null; }
 if (!S || S.v !== 4) S = newState();
 ['beanies-save-v1', 'beanies-save-v2', 'beanies-save-v3'].forEach(k => localStorage.removeItem(k));
 fillDefaults();
+applyLayout();
 let RROUTE = S.roastery ? roasteryRoute(S.roastery.plot) : null;
 
 function save() {
@@ -118,6 +169,8 @@ const menuSlots = () => 3 + eq('seats');
 const serveQ = () => Math.min(5, S.cafe.q + GRINDER_Q[eq('grinder')] + 0.1 * eq('espresso') + (hasStaff('barbora') ? 0.15 : 0));
 const companyValue = () => Math.max(0, S.money) + S.stats.invested * 0.5;
 const G = { menuCount, companyValue, serveQ };
+let locCache = null, locKey = '';
+const LOC = () => { const k = S.citySeed + ':' + S.parks.join(','); if (k !== locKey) { locKey = k; locCache = locationInfo(LAYOUT, S.parks); } return locCache; };
 // roastery
 const R = () => S.roastery;
 const rBatch = () => R_BATCH[R().equip.roaster];
@@ -198,7 +251,7 @@ function menuWeights() {
   for (const [id, m] of Object.entries(S.cafe.menu)) {
     if (!m.on || !drinkAvailable(id)) continue;
     const d = DRINKS[id];
-    out.push([id, d.pop * priceAttr(d, m) * (ev && ev.drink ? ev.drink(d) : 1)]);
+    out.push([id, d.pop * priceAttr(d, m) * (ev && ev.drink ? ev.drink(d) : 1) * weatherDrink(d)]);
   }
   return out;
 }
@@ -209,7 +262,7 @@ function rawDemand() {
   const variety = Math.min(1.7, 0.7 + 0.12 * ws.length);
   const qf = 0.55 + 0.15 * serveQ();
   const ev = curEvent();
-  return BASE_DEMAND * SEATS_F[eq('seats')] * variety * priceF * qf * S.cafe.rep * (1 + 0.05 * eq('music')) * (ev ? ev.demand : 1);
+  return BASE_DEMAND * SEATS_F[eq('seats')] * variety * priceF * qf * S.cafe.rep * (1 + 0.05 * eq('music')) * (ev ? ev.demand : 1) * (1 + LOC().demand) * weatherDemand();
 }
 const salesRate = () => Math.min(rawDemand(), serviceCap());
 function pickDrink() {
@@ -298,7 +351,7 @@ function tick(dt) {
 
   // café
   const c = S.cafe, ev = curEvent();
-  const repTarget = Math.max(0.4, Math.min(1.4, 0.45 + 0.15 * serveQ() + 0.05 * eq('decor') + 0.04 * eq('music') + (hasStaff('anicka') ? 0.05 : 0)));
+  const repTarget = Math.max(0.4, Math.min(1.4, 0.45 + 0.15 * serveQ() + 0.05 * eq('decor') + 0.04 * eq('music') + (hasStaff('anicka') ? 0.05 : 0) + LOC().rep));
   c.rep += (repTarget - c.rep) * Math.min(1, 0.004 * dt);
   c.acc += salesRate() * dt;
   let guard = 0;
@@ -374,8 +427,11 @@ function resizeCanvas() {
   cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
 }
 resizeCanvas();
-let staticMap = null; const STATIC_K = 2;   // bitmap pixels per map unit
-function buildStaticMap() {
+const staticCache = {};          // seed → painted city bitmap
+let staticMap = null; const STATIC_K = 2;
+function buildStaticMap(L, done) {
+  if (staticCache[L.seed]) { done(staticCache[L.seed]); return; }
+  const r = seededRng((L.seed || 7) + 11);
   const st = document.createElementNS(NS, 'svg');
   st.setAttribute('xmlns', NS);
   st.setAttribute('viewBox', `-200 -200 ${MAP_W + 400} ${MAP_H + 400}`);
@@ -384,62 +440,111 @@ function buildStaticMap() {
   defs.innerHTML = `
     <radialGradient id="glow"><stop offset="0" stop-color="#ffd58a" stop-opacity=".5"/><stop offset=".45" stop-color="#ffcc77" stop-opacity=".16"/><stop offset="1" stop-color="#ffcc77" stop-opacity="0"/></radialGradient>
     <radialGradient id="bigglow"><stop offset="0" stop-color="#ffc56b" stop-opacity=".32"/><stop offset="1" stop-color="#ffc56b" stop-opacity="0"/></radialGradient>
-    <filter id="blur"><feGaussianBlur stdDeviation="8"/></filter>
-    <pattern id="water" width="160" height="40" patternUnits="userSpaceOnUse"><path d="M0 20 Q40 14 80 20 T160 20" stroke="#ffffff0d" stroke-width="2" fill="none"/></pattern>`;
+    <pattern id="water" width="160" height="40" patternUnits="userSpaceOnUse"><path d="M0 20 Q40 14 80 20 T160 20" stroke="#ffffff0d" stroke-width="2" fill="none"/></pattern>
+    <pattern id="cobble" width="12" height="12" patternUnits="userSpaceOnUse"><rect width="12" height="12" fill="#6a5f55"/><circle cx="6" cy="6" r="4.4" fill="#73685d"/></pattern>`;
   el('rect', { x: -200, y: -200, width: MAP_W + 400, height: MAP_H + 400, fill: '#2f2823' }, st);
+  // sidewalks: slightly lighter border along every block
   const riverD = 'M-200,1010 C200,930 520,1060 860,1000 S1400,930 1840,1040';
-  el('path', { d: riverD, stroke: '#241e1a', 'stroke-width': 170, fill: 'none' }, st);
+  el('path', { d: riverD, stroke: '#3c4a3f', 'stroke-width': 186, fill: 'none', opacity: .35 }, st);
+  el('path', { d: riverD, stroke: '#1f2a2c', 'stroke-width': 170, fill: 'none' }, st);
   el('path', { d: riverD, stroke: 'url(#water)', 'stroke-width': 160, fill: 'none' }, st);
   const txt = (t, x, y, a) => { const n = el('text', Object.assign({ x, y, 'font-family': 'Menlo, monospace', 'font-size': 15, 'letter-spacing': 2, fill: '#d9c9ae' }, a || {}), st); n.textContent = t; return n; };
   txt('SVRATKA', 1320, 1000, { 'font-style': 'italic', opacity: .5 });
-  for (const bx of [540, 1260]) for (const off of [-14, 14]) {
-    el('line', { x1: bx + off, y1: 880, x2: bx + off, y2: 1100, stroke: '#d9a95b', 'stroke-width': 3, opacity: .8 }, st);
-    el('circle', { cx: bx + off, cy: 880, r: 5, fill: '#f3d9a0' }, st);
-  }
+  for (const bx of [540, 1260]) { el('rect', { x: bx - 22, y: 880, width: 44, height: 220, fill: '#3a312a' }, st); for (const off of [-14, 14]) el('line', { x1: bx + off, y1: 880, x2: bx + off, y2: 1100, stroke: '#d9a95b', 'stroke-width': 3, opacity: .8 }, st); }
+  // tram rails
+  for (const off of [-9, -3, 3, 9]) el('line', { x1: -200, y1: TRAM_Y + off, x2: MAP_W + 200, y2: TRAM_Y + off, stroke: off % 2 ? '#8a7f72' : '#8a7f72', 'stroke-width': 1.6, opacity: .55 }, st);
+  for (const [x, y] of TRAM_STOPS) { el('rect', { x: x - 26, y: y - 24, width: 52, height: 7, rx: 3, fill: '#c9b48e' }, st); el('rect', { x: x - 24, y: y - 30, width: 48, height: 5, rx: 2, fill: '#8e2f22' }, st); }
+
   const lamps = el('g', {}, st), blocks = el('g', {}, st);
-  const isPark = (i, j) => j === 0 && (i === 3 || i === 4);
-  const isPlot = (i, j) => PLOTS.some(([a, b]) => a === i && b === j);
+  const isPark = (i, j) => PARK_BLOCKS.some(([a, b]) => a === i && b === j);
+  const isPlot = (i, j) => L.plots.some(([a, b]) => a === i && b === j);
+  const lm = (i, j) => LANDMARKS.find(l => l.i === i && l.j === j);
+  const roofs = ['#5a5149', '#544b44', '#5c4c45', '#4e4a46', '#5d5348', '#4c4642'];
   for (let j = 0; j < 5; j++) for (let i = 0; i < 9; i++) {
-    if (isPark(i, j)) continue;
+    if (isPark(i, j) || lm(i, j)) continue;
     const x = blockX(i), y = blockY(j), g = el('g', {}, blocks);
-    const type = isPlot(i, j) ? 2 : Math.floor(rnd() * 4);
-    const base = rnd() < .5 ? '#5a5149' : '#544b44';
+    el('rect', { x: x - 6, y: y - 6, width: B + 12, height: B + 12, rx: 16, fill: '#3a322b' }, g);   // sidewalk
+    const isCafe = L.cafeBlock[0] === i && L.cafeBlock[1] === j;
+    const type = isPlot(i, j) ? -1 : isCafe ? 2 : Math.floor(r() * 5);
+    const base = roofs[Math.floor(r() * roofs.length)];
     const shadow = (bx, by, w, h) => el('rect', { x: bx + 4, y: by + 8, width: w, height: h, rx: 12, fill: '#0000004d' }, g);
-    if (type === 3) {
-      const n = 2 + Math.floor(rnd() * 2), w = (B - (n - 1) * 10) / n;
-      for (let k = 0; k < n; k++) { shadow(x + k * (w + 10), y, w, B); el('rect', { x: x + k * (w + 10), y, width: w, height: B, rx: 10, fill: base }, g); el('rect', { x: x + k * (w + 10) + w * .45, y: y + 6, width: w * .2, height: B - 12, fill: '#00000014' }, g); }
+    if (type === -1) { el('rect', { x, y, width: B, height: B, rx: 12, fill: '#4a4239' }, g); for (let k = 0; k < 5; k++) el('circle', { cx: x + 15 + r() * (B - 30), cy: y + 15 + r() * (B - 30), r: 2 + r() * 3, fill: '#5a5047' }, g); }
+    else if (type === 3) {
+      const n = 2 + Math.floor(r() * 2), w = (B - (n - 1) * 10) / n;
+      for (let k = 0; k < n; k++) { shadow(x + k * (w + 10), y, w, B); el('rect', { x: x + k * (w + 10), y, width: w, height: B, rx: 10, fill: roofs[Math.floor(r() * roofs.length)] }, g); el('rect', { x: x + k * (w + 10) + w * .45, y: y + 6, width: w * .2, height: B - 12, fill: '#00000014' }, g); }
+    } else if (type === 4) {   // courtyard block, very Brno
+      shadow(x, y, B, B);
+      el('rect', { x, y, width: B, height: B, rx: 12, fill: base }, g);
+      el('rect', { x: x + 34, y: y + 34, width: B - 68, height: B - 68, rx: 6, fill: '#3f5a35' }, g);
+      el('circle', { cx: x + B / 2, cy: y + B / 2, r: 14, fill: '#4d8340' }, g);
     } else {
       shadow(x, y, B, B);
       el('rect', { x, y, width: B, height: B, rx: 12, fill: base }, g);
       if (type === 0) {
         el('path', { d: `M${x + 8},${y + 8} L${x + B - 8},${y + B - 8} M${x + B - 8},${y + 8} L${x + 8},${y + B - 8}`, stroke: '#00000022', 'stroke-width': 2 }, g);
         el('path', { d: `M${x + 8},${y + 8} L${x + B / 2},${y + B / 2} L${x + B - 8},${y + 8}Z`, fill: '#ffffff08' }, g);
-      } else if (type === 1) {
-        for (let k = 1; k < 7; k++) el('rect', { x: x + k * B / 7 - 2, y: y + 6, width: 4, height: B - 12, fill: '#00000018' }, g);
-      } else if (!isPlot(i, j)) el('rect', { x: x + 10, y: y + 10, width: B - 20, height: B - 20, rx: 6, fill: '#ffffff07', stroke: '#00000020' }, g);
+      } else if (type === 1) for (let k = 1; k < 7; k++) el('rect', { x: x + k * B / 7 - 2, y: y + 6, width: 4, height: B - 12, fill: '#00000018' }, g);
+      else el('rect', { x: x + 10, y: y + 10, width: B - 20, height: B - 20, rx: 6, fill: '#ffffff07', stroke: '#00000020' }, g);
+      // chimneys
+      for (let k = 0; k < 2; k++) if (r() < .6) el('rect', { x: x + 14 + r() * (B - 40), y: y + 14 + r() * (B - 40), width: 9, height: 9, rx: 1.5, fill: '#7b5e4c' }, g);
     }
-    for (let k = 0; k < 2; k++) if (rnd() < .65) {
-      const side = Math.floor(rnd() * 4), t = 20 + rnd() * (B - 40);
+    // lit windows
+    for (let k = 0; k < 3; k++) if (r() < .6 && type !== -1) {
+      const side = Math.floor(r() * 4), t = 20 + r() * (B - 40);
       const [lx, ly, w, h] = side === 0 ? [x + t, y - 2, 14, 4] : side === 1 ? [x + B - 2, y + t, 4, 14] : side === 2 ? [x + t, y + B - 2, 14, 4] : [x - 2, y + t, 4, 14];
       el('rect', { x: lx, y: ly, width: w, height: h, rx: 2, fill: '#f5d98f' }, g);
       el('circle', { cx: lx + w / 2, cy: ly + h / 2, r: 46, fill: 'url(#glow)' }, lamps);
     }
+    // street trees
+    for (let k = 0; k < 2; k++) if (r() < .45) { const tx = x + 10 + r() * (B - 20), ty = r() < .5 ? y - 14 : y + B + 14; el('circle', { cx: tx, cy: ty, r: 7, fill: '#3f6e35' }, g); el('circle', { cx: tx - 2, cy: ty - 2, r: 4, fill: '#4d8340' }, g); }
   }
-  for (let j = 0; j < 5; j++) for (let i = 0; i < 9; i++) if (rnd() < .35) {
+  for (let j = 0; j < 5; j++) for (let i = 0; i < 9; i++) if (r() < .35) {
     const cx = 180 + P * i, cy = 180 + P * j;
     el('circle', { cx, cy, r: 60, fill: 'url(#glow)' }, lamps);
     el('circle', { cx: cx + 14, cy: cy - 14, r: 3, fill: '#f3d9a0' }, lamps);
   }
+  // Lužánky park
   const park = el('g', {}, st);
   el('rect', { x: blockX(3), y: blockY(0) - 60, width: 2 * P - 40, height: B + 60, rx: 40, fill: '#3f6e35' }, park);
-  for (let k = 0; k < 22; k++) el('circle', { cx: blockX(3) + 20 + rnd() * 280, cy: blockY(0) - 30 + rnd() * 150, r: 9 + rnd() * 14, fill: rnd() < .5 ? '#4d8340' : '#386130' }, park);
+  el('path', { d: `M${blockX(3) + 20},${blockY(0) + 90} Q${blockX(3) + 160},${blockY(0) - 10} ${blockX(3) + 300},${blockY(0) + 80}`, stroke: '#c9b48e', 'stroke-width': 6, fill: 'none', opacity: .6 }, park);
+  for (let k = 0; k < 24; k++) el('circle', { cx: blockX(3) + 20 + r() * 280, cy: blockY(0) - 30 + r() * 150, r: 9 + r() * 14, fill: r() < .5 ? '#4d8340' : '#386130' }, park);
   txt('LUŽÁNKY', blockX(3) + 160, blockY(0) + B - 12, { 'text-anchor': 'middle', opacity: .7 });
+  // landmarks
+  for (const l of LANDMARKS) {
+    const x = blockX(l.i), y = blockY(l.j), cx = x + B / 2, cy = y + B / 2, g = el('g', {}, st);
+    if (l.id === 'spilberk') {
+      el('circle', { cx, cy, r: 82, fill: '#3f6e35' }, g); el('circle', { cx, cy, r: 70, fill: '#4a7a3e' }, g);
+      const star = []; for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - Math.PI / 2, rr = k % 2 ? 28 : 50; star.push(`${cx + Math.cos(a) * rr},${cy + Math.sin(a) * rr}`); }
+      el('polygon', { points: star.join(' '), fill: '#8a7a68', stroke: '#5f5246', 'stroke-width': 3 }, g);
+      el('rect', { x: cx - 18, y: cy - 18, width: 36, height: 36, fill: '#a39079' }, g);
+      el('circle', { cx: cx + 22, cy: cy - 30, r: 46, fill: 'url(#glow)' }, lamps);
+    } else if (l.id === 'petrov') {
+      el('rect', { x: x - 6, y: y - 6, width: B + 12, height: B + 12, rx: 16, fill: '#3a322b' }, g);
+      el('rect', { x: x + 4, y: y + 4, width: B - 8, height: B - 8, rx: 10, fill: '#4f5a3f' }, g);
+      el('rect', { x: cx - 22, y: cy - 50, width: 44, height: 96, rx: 4, fill: '#9a8b79' }, g);
+      el('path', { d: `M${cx - 22},${cy - 50} L${cx},${cy - 66} L${cx + 22},${cy - 50}Z`, fill: '#7d6f60' }, g);
+      for (const dx of [-16, 16]) { el('rect', { x: cx + dx - 8, y: cy + 34, width: 16, height: 16, fill: '#6f8f86' }, g); el('path', { d: `M${cx + dx - 8},${cy + 34} L${cx + dx},${cy + 8} L${cx + dx + 8},${cy + 34}Z`, fill: '#5d8a7e' }, g); }
+    } else if (l.id === 'svobody') {
+      el('rect', { x: x - 6, y: y - 6, width: B + 12, height: B + 12, rx: 16, fill: 'url(#cobble)' }, g);
+      el('ellipse', { cx, cy, rx: 10, ry: 26, fill: '#1c1a19' }, g);
+      el('ellipse', { cx: cx - 3, cy: cy - 6, rx: 3, ry: 12, fill: '#4a4744' }, g);
+      for (let k = 0; k < 4; k++) el('rect', { x: x + 12 + k * 32, y: y + 10, width: 14, height: 8, rx: 2, fill: '#c9a77a' }, g);
+      el('circle', { cx, cy, r: 70, fill: 'url(#glow)' }, lamps);
+    } else if (l.id === 'station') {
+      el('rect', { x: x - 6, y: y - 6, width: B + 12, height: B + 12, rx: 16, fill: '#3a322b' }, g);
+      el('rect', { x: x - 20, y: y + 20, width: B + 40, height: 60, rx: 6, fill: '#a3927c' }, g);
+      el('rect', { x: x - 20, y: y + 20, width: B + 40, height: 12, rx: 4, fill: '#7d6f60' }, g);
+      for (let k = 0; k < 7; k++) el('rect', { x: x - 10 + k * 24, y: y + 46, width: 12, height: 16, rx: 6, fill: '#f5d98f' }, g);
+      el('rect', { x: cx - 10, y: y - 4, width: 20, height: 26, fill: '#8e7d68' }, g);
+      el('circle', { cx, cy: y + 6, r: 6, fill: '#f6ecd9' }, g);
+      el('circle', { cx, cy: y + 50, r: 90, fill: 'url(#glow)' }, lamps);
+    }
+    txt(l.name.toUpperCase(), cx, l.id === 'station' ? y + B + 14 : y + B + 2, { 'text-anchor': 'middle', 'font-size': 12, opacity: .75 });
+  }
   [['VEVEŘÍ', 250, 640], ['ZÁBRDOVICE', 1180, 880], ['KRÁLOVO POLE', 330, 120], ['STARÉ BRNO', 160, 1070], ['ŽIDENICE', 1350, 140]]
     .forEach(([t, x, y]) => txt(t, x, y, { 'font-family': 'Avenir Next, Futura, sans-serif', 'font-size': 34, 'letter-spacing': 17, fill: '#ffffff12', 'font-weight': 600 }));
-  el('circle', { cx: CAFE.x, cy: CAFE.y, r: 120, fill: 'url(#bigglow)' }, st);
-  el('circle', { cx: CAFE.x + 4, cy: CAFE.y + 8, r: 52, fill: '#0000004d' }, st);
-  // plots (dashed "for sale" circles)
-  for (const [i, j] of PLOTS) {
+  el('circle', { cx: L.cafe.x, cy: L.cafe.y, r: 130, fill: 'url(#bigglow)' }, st);
+  for (const [i, j] of L.plots) {
     const cx = blockX(i) + B / 2, cy = blockY(j) + B / 2;
     el('circle', { cx, cy, r: 40, fill: 'none', stroke: '#cbbda6', 'stroke-width': 4, 'stroke-dasharray': '14 12', opacity: .75 }, st);
     el('path', { d: `M${cx - 10},${cy} h20 M${cx},${cy - 10} v20`, stroke: '#cbbda6', 'stroke-width': 4, 'stroke-linecap': 'round', opacity: .6 }, st);
@@ -450,11 +555,11 @@ function buildStaticMap() {
     const c = document.createElement('canvas');
     c.width = (MAP_W + 400) * STATIC_K; c.height = (MAP_H + 400) * STATIC_K;
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    staticMap = c;
+    staticCache[L.seed] = c; done(c);
   };
   img.src = url;
 }
-buildStaticMap();
+buildStaticMap(LAYOUT, c => { staticMap = c; });
 
 // ---------- camera (pan & pinch) ----------
 const cam = { x: 0, y: 0, w: MAP_W, h: MAP_H };
@@ -464,8 +569,8 @@ function fitCamera() {
   if (h < 760) { h = 760; w = h * ar; }
   if (ar < 1) { w = 860; h = w / ar; }
   cam.w = w; cam.h = h;
-  cam.x = 700 - w / 2;
-  cam.y = 520 - h / 2;
+  cam.x = (CAFE.x + 820) / 2 - w / 2;
+  cam.y = (CAFE.y + 560) / 2 - h / 2;
   clampCam();
 }
 function clampCam() {
@@ -523,6 +628,7 @@ cv.addEventListener('wheel', e => {
   clampCam();
 }, { passive: false });
 function mapTap(sx, sy) {
+  if (VIEW) return;
   const p = toWorld(sx, sy);
   if (Math.hypot(p.x - CAFE.x, p.y - CAFE.y) < 80) return openPanel('cafe');
   for (let k = 0; k < PLOTS.length; k++) {
@@ -616,10 +722,11 @@ BUILD.cafe = {
     if (feat('supply')) t.push(['supply', 'COFFEE']);
     if (feat('equipment')) t.push(['equip', 'SHOP']);
     if (feat('staff')) t.push(['staff', 'STAFF']);
+    if (feat('equipment')) t.push(['look', 'LOOK']);
     if (!t.some(x => x[0] === panelTab)) panelTab = 'info';
-    return head(cafeIcon, S.cafe.name, 'VEVEŘÍ · OPEN NONSTOP') + tabs(t) + ({ info: cafeInfoHTML, menu: menuHTML, supply: supplyHTML, equip: equipHTML, staff: staffHTML }[panelTab])();
+    return head(cafeIcon, S.cafe.name, 'VEVEŘÍ · OPEN NONSTOP') + tabs(t) + ({ info: cafeInfoHTML, menu: menuHTML, supply: supplyHTML, equip: equipHTML, staff: staffHTML, look: lookHTML }[panelTab])();
   },
-  bind: () => ({ info: bindCafeInfo, menu: bindMenu, supply: bindSupply, equip: bindEquip, staff: bindStaff }[panelTab])(),
+  bind: () => ({ info: bindCafeInfo, menu: bindMenu, supply: bindSupply, equip: bindEquip, staff: bindStaff, look: bindLook }[panelTab])(),
 };
 function cafeInfoHTML() {
   return `${feat('menu') ? '' : `
@@ -635,6 +742,8 @@ function cafeInfoHTML() {
     <div class="sec two">
       <div><div class="lbl">Reputation</div><div class="big" data-k="rep"></div><div class="bar g"><i data-k="repBar"></i></div></div>
       <div><div class="lbl">Customers / min</div><div class="big" data-k="cpm"></div><div class="hint" data-k="cpmHint"></div></div></div>
+    <div class="sec"><div class="lbl"><span>Location</span><span data-k="locTot"></span></div><div data-k="loc"></div></div>
+    <div class="sec"><div class="lbl"><span>Brno right now</span><span data-k="wx"></span></div><div class="hint" data-k="wxHint"></div></div>
     <div class="sec"><div class="row"><span>Running costs</span><span data-k="costs"></span></div>
       <div class="hint">Rent${S.cafe.staff.length ? ', wages' : ''}${S.roastery ? ' and roastery upkeep' : ''} are paid continuously.</div></div>`;
 }
@@ -658,7 +767,28 @@ function bindCafeInfo() {
     const raw = rawDemand(), cap = serviceCap();
     setK('cpmHint', raw > cap * 1.02 ? `<span style="color:#c96a4a">${(raw * 60).toFixed(1)} want coffee · you can serve ${(cap * 60).toFixed(1)}</span>` : `you could serve ${(cap * 60).toFixed(1)}`);
     setK('costs', `−${fmt(costPerSec() * 60)} Kč / min`);
+    const loc = LOC();
+    setK('locTot', `+${Math.round(loc.demand * 100)}% customers`);
+    setK('loc', loc.out.length ? loc.out.map(([a, b]) => `<div class="row" style="padding:3px 0"><span>${a}</span><span>${b}</span></div>`).join('') : '<div class="hint">Nothing special nearby. Build a park on a free plot close to the café.</div>');
+    if (WEATHER) {
+      setK('wx', `${WEATHER_ICON[WEATHER.kind]} ${WEATHER.temp}°C`);
+      setK('wxHint', { rain: 'Rain: hot drinks sell better, cold drinks worse.', storm: 'Storm: fewer people out, hot drinks win.', snow: 'Snow: hot chocolate weather.', fog: 'Foggy and quiet.', cloud: 'Grey sky, normal day.', clear: 'Clear sky: a few more people out.' }[WEATHER.kind] + (WEATHER.temp >= 25 ? ' Hot — cold drinks fly.' : WEATHER.temp <= 5 ? ' Cold — hot drinks are popular.' : ''));
+    } else { setK('wx', '—'); setK('wxHint', 'Weather loads when you are online.'); }
   };
+}
+function lookHTML() {
+  const L = S.cafe.look;
+  return `<div class="sec"><div class="lbl">Colour</div><div class="swatches">${Object.entries(CAFE_COLORS).map(([k, c]) => `<button data-col="${k}" class="${L.color === k ? 'on' : ''}" style="background:${c}" aria-label="${k}"></button>`).join('')}</div></div>
+    <div class="sec"><div class="lbl">Shape</div><div class="seg"><button data-shape="round" class="${L.shape === 'round' ? 'on' : ''}">ROUND</button><button data-shape="square" class="${L.shape === 'square' ? 'on' : ''}">SQUARE</button></div></div>
+    <div class="sec"><div class="row"><span style="font-size:11px;letter-spacing:.16em;color:#6b6157">STRIPED AWNING</span><button class="toggle ${L.awning ? 'on' : ''}" data-k="awning"></button></div>
+      <div class="hint">Friends can visit your city and see your café. Make it yours.</div></div>`;
+}
+function bindLook() {
+  const L = S.cafe.look;
+  panel.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { L.color = b.dataset.col; save(); refreshPanel(); });
+  panel.querySelectorAll('[data-shape]').forEach(b => b.onclick = () => { L.shape = b.dataset.shape; save(); refreshPanel(); });
+  panel.querySelector('[data-k=awning]').onclick = () => { L.awning = !L.awning; save(); refreshPanel(); };
+  return null;
 }
 function menuHTML() {
   const ids = Object.keys(DRINKS).filter(drinkAvailable);
@@ -762,26 +892,40 @@ function bindStaff() {
   return () => panel.querySelectorAll('[data-hire]').forEach(b => { const s = STAFF.find(x => x.id === b.dataset.hire); b.disabled = S.money < s.hire || S.cafe.staff.length >= staffMax(); });
 }
 
-// --- plot ---
+// --- plot: park or roastery ---
+const PARK_PRICE = 6000;
 BUILD.plot = {
   html: () => {
-    const can = feat('roastery') && !S.roastery;
-    return head(plotIcon, 'FREE PLOT', can ? 'FOR SALE' : 'NOT FOR SALE YET') + `<div class="sec">${can
-      ? `<div class="hint" style="font-size:14px;color:#2b241f">Build your own roastery here. It comes with a small roasting machine and an old van. Your coffee, your rules.</div>
-         <div class="preview"><div><b>ROASTERY</b><small style="font-size:11px;color:#6b6157">upkeep ${fmt(ROASTERY_UPKEEP * 60)} Kč / min</small></div><b>${fmt(ROASTERY_PRICE)} Kč</b></div>
-         <button class="btn" style="width:100%;margin-top:12px;padding:15px" data-k="buyPlot">Build roastery here</button>`
-      : `<div class="hint">${S.roastery ? 'More cafés are coming in the network update.' : 'Keep growing. A goal will let you build your own roastery here.'}</div>`}</div>`;
+    const k = panelArg;
+    if (S.parks.includes(k)) {
+      const with_ = locationInfo(LAYOUT, S.parks), without = locationInfo(LAYOUT, S.parks.filter(x => x !== k));
+      return head(plotIcon, 'YOUR PARK', 'A LITTLE GREEN IN BRNO') + `<div class="sec"><div class="hint" style="font-size:14px;color:#2b241f">People love a park near their café. This one brings <b>+${Math.round((with_.demand - without.demand) * 100)}%</b> customers to ${esc(S.cafe.name)}.</div></div>`;
+    }
+    const canRoast = feat('roastery') && !S.roastery, canPark = feat('equipment');
+    const gain = Math.round((locationInfo(LAYOUT, [...S.parks, k]).demand - LOC().demand) * 100);
+    return head(plotIcon, 'FREE PLOT', canRoast || canPark ? 'FOR SALE' : 'NOT FOR SALE YET') + (canPark ? `<div class="sec"><div class="lbl"><span>Park</span><span>${fmt(PARK_PRICE)} Kč</span></div>
+        <div class="hint" style="color:#2b241f">Trees, a fountain and benches. The closer to your café, the more customers: <b>+${gain}%</b> here.</div>
+        <button class="btn" style="width:100%;margin-top:10px;padding:14px" data-k="buyPark">Build a park</button></div>` : '')
+      + (canRoast ? `<div class="sec"><div class="lbl"><span>Roastery</span><span>${fmt(ROASTERY_PRICE)} Kč</span></div>
+        <div class="hint" style="color:#2b241f">Your own roastery with a small roasting machine and an old van. Upkeep ${fmt(ROASTERY_UPKEEP * 60)} Kč / min.</div>
+        <button class="btn" style="width:100%;margin-top:10px;padding:14px" data-k="buyPlot">Build roastery here</button></div>` : '')
+      + (!canRoast && !canPark ? `<div class="sec"><div class="hint">Keep growing — goals will unlock parks and your own roastery.</div></div>` : '');
   },
   bind() {
-    const b = panel.querySelector('[data-k=buyPlot]');
+    const k = panelArg, b = panel.querySelector('[data-k=buyPlot]'), pk = panel.querySelector('[data-k=buyPark]');
     if (b) b.onclick = () => {
       if (S.money < ROASTERY_PRICE) { toast('NOT ENOUGH MONEY', true); return; }
       S.money -= ROASTERY_PRICE; S.stats.invested += ROASTERY_PRICE;
-      S.roastery = newRoastery(panelArg); RROUTE = roasteryRoute(panelArg);
+      S.roastery = newRoastery(k); RROUTE = roasteryRoute(k);
       S.coach.push({ f: 'roasteryBuilt', i: 0 });
       toast('YOUR ROASTERY IS OPEN!'); save(); closePanel();
     };
-    return () => { if (b) b.disabled = S.money < ROASTERY_PRICE; };
+    if (pk) pk.onclick = () => {
+      if (S.money < PARK_PRICE) { toast('NOT ENOUGH MONEY', true); return; }
+      S.money -= PARK_PRICE; S.stats.invested += PARK_PRICE; S.parks.push(k);
+      toast('A NEW PARK FOR BRNO!'); save(); closePanel();
+    };
+    return () => { if (b) b.disabled = S.money < ROASTERY_PRICE; if (pk) pk.disabled = S.money < PARK_PRICE; };
   },
 };
 
@@ -1050,7 +1194,7 @@ let scrolledFor = '';
 let coachSig = '';
 function renderCoach() {
   let step = currentStep();
-  if (!step || !modal.classList.contains('hidden')) { coachEl.classList.add('hidden'); return; }
+  if (!step || VIEW || !modal.classList.contains('hidden')) { coachEl.classList.add('hidden'); return; }
   if (step.done && step.done()) { advanceStep(); step = currentStep(); if (!step) { coachEl.classList.add('hidden'); return; } }
   let target = step.target, text = step.text, ok = !!step.ok;
   if (step.need && panelKind !== step.need) {
@@ -1100,18 +1244,20 @@ function histLong() {
 
 // receipts strip
 const receiptsEl = $('#receipts'), receiptQ = [];
+let receiptSeq = 0;
 let receiptDirty = false;
 function addReceipt(id, price) {
   const staff = staffDefs(), who = staff.length ? staff[Math.floor(Math.random() * staff.length)].name : 'You';
   receiptQ.unshift({ name: DRINKS[id].name, price, who });
-  if (receiptQ.length > 4) receiptQ.length = 4;
+  if (receiptQ.length > 3) receiptQ.length = 3;
+  receiptSeq++;
   receiptDirty = true;
 }
 function renderReceipts() {
-  receiptsEl.classList.toggle('hidden', S.tut < 5 || !receiptQ.length);
+  receiptsEl.classList.toggle('hidden', S.tut < 5 || !receiptQ.length || !!VIEW);
   receiptsEl.classList.toggle('closed', !S.ui.receipts);
   if (!receiptDirty) return; receiptDirty = false;
-  receiptsEl.querySelector('.list').innerHTML = receiptQ.map((r, i) => `<div class="rc" style="opacity:${1 - i * 0.2}"><span>${r.name.toUpperCase()}</span><span>${r.price} KČ</span><small>${r.who.toUpperCase()}</small></div>`).join('');
+  receiptsEl.querySelector('.list').innerHTML = receiptQ.map((r, i) => `<div class="rc ${i === 0 ? 'new' : ''}" data-seq="${receiptSeq}" style="opacity:${1 - i * 0.25}"><span>${r.name.toUpperCase()}</span><span>${r.price} KČ</span><small>${r.who.toUpperCase()}</small></div>`).join('');
 }
 receiptsEl.onclick = () => { S.ui.receipts = !S.ui.receipts; renderReceipts(); };
 
@@ -1184,8 +1330,8 @@ BUILD.board = {
     const list = boardData ? (panelTab === 'global' ? boardData.global : boardData.friends) : null;
     return head(trophyIcon, 'LEADERBOARD', 'COMPANY VALUE') + tabs([['friends', 'FRIENDS'], ['global', 'ALL PLAYERS']]) + (!online
       ? `<div class="sec"><div class="hint">Offline — the leaderboard needs an internet connection. Your game is still saved on this device.</div></div>`
-      : `<div class="sec">${!list ? '<div class="hint">Loading…</div>' : list.map((p, i) => `<div class="lb ${p.id === boardData.me ? 'me' : ''}"><span class="pos">${i + 1}</span>
-          <div><b>${esc(p.nickname)}</b><small>${esc(p.chain)} · ${fmt(p.cups)} cups</small></div><span class="val">${fmt(p.value)} Kč</span></div>`).join('')}
+      : `<div class="sec">${!list ? '<div class="hint">Loading…</div>' : list.map((p, i) => `<div class="lb ${p.id === boardData.me ? 'me' : ''}" data-visit="${i}"><span class="pos">${i + 1}</span>
+          <div><b>${esc(p.nickname)}</b><small>${esc(p.chain)} · ${fmt(p.cups)} cups · ❤️ ${p.likes || 0}</small></div><span class="val">${fmt(p.value)} Kč<small style="display:block;text-align:right">${p.id === boardData.me ? 'you' : 'visit ›'}</small></span></div>`).join('')}
           ${list && list.length < 2 && panelTab !== 'global' ? '<div class="hint">Add friends below to compete with them.</div>' : ''}</div>
         <div class="sec"><div class="lbl"><span>Your friend code</span></div>
           <div class="row"><b style="font-size:24px;letter-spacing:.2em">${code}</b><button class="btn" data-k="share">Invite</button></div></div>
@@ -1201,6 +1347,10 @@ BUILD.board = {
       const text = `Come run a coffee chain with me in Beanies! My friend code: ${code}`;
       try { if (navigator.share) await navigator.share({ title: 'Beanies', text, url }); else { await navigator.clipboard.writeText(text + ' ' + url); toast('INVITE LINK COPIED'); } } catch (e) {}
     };
+    panel.querySelectorAll('[data-visit]').forEach(row => row.onclick = () => {
+      const list = panelTab === 'global' ? boardData.global : boardData.friends, p = list[+row.dataset.visit];
+      if (p && p.id !== boardData.me) startVisit(p);
+    });
     const ad = panel.querySelector('[data-k=addf]');
     if (ad) ad.onclick = async () => {
       const code = panel.querySelector('[data-k=fcode]').value.trim().toUpperCase(); if (!code) return;
@@ -1212,6 +1362,32 @@ BUILD.board = {
   },
 };
 const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// visiting a friend's city
+const visitEl = $('#visit');
+function startVisit(p) {
+  const c = p.city;
+  if (!c) { toast(`${(p.nickname || 'THIS PLAYER').toUpperCase()} HASN'T OPENED THEIR CITY YET`, true); return; }
+  const layout = genLayout(c.seed || 0);
+  VIEW = { id: p.id, nick: p.nickname, chain: p.chain, likes: p.likes || 0, layout, static: staticCache[layout.seed] || null,
+    look: c.look || { color: 'red', shape: 'round', awning: false }, equip: c.equip || {}, parks: c.parks || [], roasteryPlot: c.roasteryPlot ?? null, name: c.name || p.chain };
+  if (!VIEW.static) buildStaticMap(layout, img => { if (VIEW && VIEW.layout.seed === layout.seed) VIEW.static = img; });
+  closePanel(); hideModal();
+  cam.x = layout.cafe.x - cam.w / 2; cam.y = layout.cafe.y - cam.h / 2; clampCam();
+  visitEl.querySelector('b').textContent = `${p.nickname} · ${VIEW.name}`;
+  visitEl.querySelector('small').textContent = p.chain;
+  visitEl.querySelector('[data-k=likes]').textContent = `❤️ ${VIEW.likes}`;
+  visitEl.classList.remove('hidden'); document.body.classList.add('visiting');
+}
+function endVisit() { VIEW = null; visitEl.classList.add('hidden'); document.body.classList.remove('visiting'); fitCamera(); }
+visitEl.querySelector('[data-k=back]').onclick = endVisit;
+visitEl.querySelector('[data-k=like]').onclick = async () => {
+  if (!VIEW) return;
+  const r = await Cloud.likeCity(VIEW.id);
+  if (r && r.ok) { VIEW.likes++; visitEl.querySelector('[data-k=likes]').textContent = `❤️ ${VIEW.likes}`; toast(`YOU LIKED ${VIEW.nick.toUpperCase()}'S CITY`); }
+  else toast(r && r.error === 'already' ? 'YOU ALREADY LIKED THIS CITY' : 'COULD NOT SEND THE LIKE', true);
+};
+const citySnapshot = () => ({ seed: S.citySeed, name: S.cafe.name, look: S.cafe.look, equip: { seats: eq('seats'), decor: eq('decor'), music: eq('music') }, parks: S.parks, roasteryPlot: S.roastery ? S.roastery.plot : null });
 
 // onboarding: name yourself and your chain
 function onboarding() {
@@ -1290,7 +1466,7 @@ let syncing = false, lastPush = 0;
 async function syncNow() {
   if (Cloud.status !== 'online' || syncing || !S.profile) return;
   syncing = true;
-  try { await Cloud.ensureProfile(S.profile.nick, S.profile.chain); S.lastActive = Date.now(); await Cloud.pushSave(S, companyValue(), S.stats.cups); lastPush = Date.now(); } catch (e) {}
+  try { await Cloud.ensureProfile(S.profile.nick, S.profile.chain); S.lastActive = Date.now(); await Cloud.pushSave(S, companyValue(), S.stats.cups, citySnapshot()); lastPush = Date.now(); } catch (e) {}
   syncing = false;
 }
 async function cloudBoot() {
@@ -1337,7 +1513,7 @@ function renderHUD(dt) {
   uiT += dt;
   if (uiT < 0.5) return;
   uiT = 0;
-  put('value', valueEl, 'text', `VALUE ${fmt(companyValue())} KČ`);
+  put('value', valueEl, 'text', `VALUE ${fmt(companyValue())} KČ${WEATHER ? ` · ${WEATHER_ICON[WEATHER.kind]} ${WEATHER.temp}°C` : ''}`);
   ensureDaily();
   goalsBtn.classList.toggle('hidden', S.tut < 5);
   $('#stats-btn').classList.toggle('hidden', S.tut < 5);
@@ -1350,69 +1526,227 @@ function renderHUD(dt) {
   if (E) put('event', eventEl, 'text', `${E.icon} ${E.name.toUpperCase()} · ${fmtDur((S.event.end - S.t) / Math.max(1, S.speed))}`);
 }
 
+let VIEW = null;   // friend's city snapshot while visiting
+// ---------- weather (real Brno weather from Open-Meteo) & daylight ----------
+let WEATHER = null;   // { kind: 'clear'|'cloud'|'rain'|'snow'|'fog'|'storm', temp, isDay }
+try { WEATHER = JSON.parse(localStorage.getItem('beanies-weather') || 'null'); } catch (e) {}
+async function fetchWeather() {
+  try {
+    const res = await fetch('https://api.open-meteo.com/v1/forecast?latitude=49.195&longitude=16.608&current=temperature_2m,weather_code,is_day&timezone=Europe%2FPrague');
+    const j = await res.json(), c = j.current, w = c.weather_code;
+    const kind = w >= 95 ? 'storm' : (w >= 71 && w <= 77) || w === 85 || w === 86 ? 'snow' : (w >= 51 && w <= 67) || (w >= 80 && w <= 82) ? 'rain' : w === 45 || w === 48 ? 'fog' : w >= 2 ? 'cloud' : 'clear';
+    WEATHER = { kind, temp: Math.round(c.temperature_2m), isDay: !!c.is_day, at: Date.now() };
+    localStorage.setItem('beanies-weather', JSON.stringify(WEATHER));
+  } catch (e) {}
+}
+fetchWeather(); setInterval(fetchWeather, 15 * 60 * 1000);
+const WEATHER_ICON = { clear: '☀️', cloud: '☁️', rain: '🌧️', snow: '❄️', fog: '🌫️', storm: '⛈️' };
+function weatherDrink(d) {
+  if (!WEATHER) return 1;
+  const hot = d.tags.includes('hot'), cold = d.tags.includes('cold');
+  let m = 1;
+  if (WEATHER.kind === 'rain' || WEATHER.kind === 'storm') m *= hot ? 1.25 : cold ? 0.6 : 1;
+  if (WEATHER.kind === 'snow') m *= hot ? 1.35 : cold ? 0.4 : 1;
+  if (WEATHER.temp >= 25) m *= cold ? 1.8 : hot ? 0.85 : 1;
+  else if (WEATHER.temp <= 5) m *= hot ? 1.15 : cold ? 0.7 : 1;
+  return m;
+}
+function weatherDemand() {
+  if (!WEATHER) return 1;
+  return { rain: 0.9, storm: 0.8, snow: 0.85, fog: 0.95, cloud: 1, clear: 1.05 }[WEATHER.kind] || 1;
+}
+// 0 = night, 1 = full day (real local time)
+function daylight() {
+  const d = new Date(), h = d.getHours() + d.getMinutes() / 60;
+  const doy = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
+  const len = 12 + 4.2 * Math.cos(2 * Math.PI * (doy - 172) / 365);            // day length in Brno
+  const noon = (d.getMonth() >= 3 && d.getMonth() <= 9) ? 12.9 : 11.9;          // CET / CEST
+  const up = noon - len / 2, down = noon + len / 2;
+  if (h < up - 0.6 || h > down + 0.6) return 0;
+  if (h < up + 0.6) return (h - (up - 0.6)) / 1.2;
+  if (h > down - 0.6) return 1 - (h - (down - 0.6)) / 1.2;
+  return 1;
+}
+
+// ---------- ambient traffic: trams, cars, pedestrians ----------
+const trams = [{ x: -100, dir: 1 }, { x: 900, dir: 1 }, { x: 1500, dir: -1 }, { x: 300, dir: -1 }];
+const cars = [], peds = [];
+const CAR_COLORS = ['#c96a4a', '#d9c9ae', '#6f8f86', '#c89a3c', '#9aa5b1', '#7a5a8c', '#e8e2d6'];
+function spawnCar() {
+  const horiz = Math.random() < .5, dir = Math.random() < .5 ? 1 : -1;
+  const line = horiz ? 180 + 180 * Math.floor(Math.random() * 5) : 180 + 180 * Math.floor(Math.random() * 8);
+  if (horiz && line === TRAM_Y) return spawnCar();
+  const off = (horiz ? 1 : -1) * dir * 8;
+  return { horiz, dir, line: line + off, p: dir > 0 ? -150 : (horiz ? MAP_W + 150 : MAP_H + 150), speed: 70 + Math.random() * 50, color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)] };
+}
+for (let k = 0; k < 9; k++) { const c = spawnCar(); c.p = Math.random() * (c.horiz ? MAP_W : MAP_H); cars.push(c); }
+function spawnPed() {
+  const horiz = Math.random() < .5, side = Math.random() < .5 ? -1 : 1;
+  const line = (horiz ? 180 + 180 * Math.floor(Math.random() * 5) : 180 + 180 * Math.floor(Math.random() * 8)) + side * 24;
+  return { horiz, line, p: Math.random() * (horiz ? MAP_W : MAP_H), dir: Math.random() < .5 ? 1 : -1, speed: 12 + Math.random() * 14, color: ['#f6ecd9', '#d9a95b', '#c96a4a', '#9fb7c9', '#b6d0a0'][Math.floor(Math.random() * 5)] };
+}
+for (let k = 0; k < 26; k++) peds.push(spawnPed());
+function drawTraffic(dt) {
+  // trams (Brno red & cream)
+  for (const t of trams) {
+    t.x += t.dir * 55 * dt;
+    if (t.x > MAP_W + 300) t.x = -300; if (t.x < -300) t.x = MAP_W + 300;
+    const y = TRAM_Y + (t.dir > 0 ? 6 : -6);
+    ctx.fillStyle = '#00000044'; rrect(t.x - 58, y - 5, 120, 14, 6); ctx.fill();
+    ctx.fillStyle = '#b8322a'; rrect(t.x - 60, y - 8, 120, 16, 6); ctx.fill();
+    ctx.fillStyle = '#f2e6cf'; ctx.fillRect(t.x - 56, y - 3, 112, 6);
+    ctx.fillStyle = '#2b241f'; for (let k = -1; k <= 1; k++) ctx.fillRect(t.x + k * 40 - 1, y - 8, 2, 16);
+    ctx.fillStyle = '#ffe2a066'; ctx.beginPath(); const fx = t.x + t.dir * 60; ctx.moveTo(fx, y - 6); ctx.lineTo(fx + t.dir * 50, y - 18); ctx.lineTo(fx + t.dir * 50, y + 18); ctx.lineTo(fx, y + 6); ctx.fill();
+  }
+  // cars
+  for (let k = 0; k < cars.length; k++) {
+    const c = cars[k]; c.p += c.dir * c.speed * dt;
+    const lim = c.horiz ? MAP_W : MAP_H;
+    if (c.p > lim + 200 || c.p < -200) { cars[k] = spawnCar(); continue; }
+    const x = c.horiz ? c.p : c.line, y = c.horiz ? c.line : c.p;
+    ctx.save(); ctx.translate(x, y); if (!c.horiz) ctx.rotate(Math.PI / 2); if (c.dir < 0) ctx.rotate(Math.PI);
+    ctx.fillStyle = '#00000044'; rrect(-11, -5, 24, 12, 4); ctx.fill();
+    ctx.fillStyle = c.color; rrect(-12, -6, 24, 12, 4); ctx.fill();
+    ctx.fillStyle = '#2b241f88'; rrect(-3, -5, 9, 10, 2); ctx.fill();
+    ctx.fillStyle = '#fff3c4'; ctx.fillRect(10, -5, 2, 3); ctx.fillRect(10, 2, 2, 3);
+    ctx.restore();
+  }
+  // pedestrians
+  for (const p of peds) {
+    p.p += p.dir * p.speed * dt;
+    const lim = p.horiz ? MAP_W : MAP_H;
+    if (p.p > lim + 50) p.p = -50; if (p.p < -50) p.p = lim + 50;
+    circle(p.horiz ? p.p : p.line, p.horiz ? p.line : p.p, 3.2, p.color);
+  }
+}
+// screen-space weather particles
+const drops = [];
+for (let k = 0; k < 90; k++) drops.push({ x: Math.random(), y: Math.random(), s: 0.6 + Math.random() * 0.8 });
+function drawWeather(dt) {
+  if (!WEATHER || !['rain', 'storm', 'snow'].includes(WEATHER.kind)) return;
+  const snow = WEATHER.kind === 'snow';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.strokeStyle = '#cfe0ff55'; ctx.fillStyle = '#ffffffcc'; ctx.lineWidth = 1.2;
+  for (const d of drops) {
+    d.y += dt * (snow ? 0.06 : 0.9) * d.s; d.x += dt * (snow ? 0.02 * Math.sin(d.y * 20) : -0.08);
+    if (d.y > 1) { d.y = 0; d.x = Math.random(); } if (d.x < 0) d.x += 1;
+    const x = d.x * VW, y = d.y * VH;
+    if (snow) { ctx.beginPath(); ctx.arc(x, y, 1.6 * d.s + 0.6, 0, Math.PI * 2); ctx.fill(); }
+    else { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 3, y + 12 * d.s); ctx.stroke(); }
+  }
+  if (WEATHER.kind === 'storm' && Math.random() < dt * 0.15) { ctx.fillStyle = '#ffffff30'; ctx.fillRect(0, 0, VW, VH); }
+}
+
+// ---------- café look ----------
+const CAFE_COLORS = { red: '#8e2f22', green: '#2f6b4f', blue: '#2f4f7a', mustard: '#b8862c', pink: '#b85a73', black: '#2b241f' };
+function drawCafe(L, look, equip, name, now, shelfF, empty) {
+  const C = L.cafe, col = CAFE_COLORS[look.color] || CAFE_COLORS.red, cs = equip.seats || 0, dec = equip.decor || 0;
+  const chairs = [4, 8, 12, 16][cs];
+  for (let k = 0; k < chairs; k++) {
+    const a = (k / chairs) * Math.PI * 2 + 0.3;
+    if (Math.sin(a) > 0.9) continue;
+    const x = C.x + Math.cos(a) * 68, y = C.y + Math.sin(a) * 68;
+    ctx.fillStyle = '#c9a77a'; rrect(x - 5, y - 5, 10, 10, 3); ctx.fill();
+  }
+  if (cs >= 3) { ctx.fillStyle = col; rrect(C.x - 70, C.y + 74, 140, 6, 3); ctx.fill(); }
+  for (let k = 0; k < dec * 2; k++) { const a = -Math.PI * 0.8 + k * 0.42; circle(C.x + Math.cos(a) * 84, C.y + Math.sin(a) * 84, 7, k % 2 ? '#4d8340' : '#3f6e35'); }
+  if (dec >= 2) { ctx.globalAlpha = 0.16 + 0.05 * Math.sin(now / 600); circle(C.x, C.y, 98, '#ffcf86'); ctx.globalAlpha = 1; }
+  const sq = look.shape === 'square';
+  const body = (r, fill, stroke, lw) => { if (sq) { rrect(C.x - r, C.y - r, 2 * r, 2 * r, r * 0.28); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); } } else circle(C.x, C.y, r, fill, stroke, lw); };
+  body(53, '#f6ecd9');
+  if (look.awning) {   // striped awning ring
+    const n = 16;
+    for (let k = 0; k < n; k++) { ctx.beginPath(); ctx.arc(C.x, C.y, 49, k / n * Math.PI * 2, (k + 1) / n * Math.PI * 2); ctx.strokeStyle = k % 2 ? col : '#f6ecd9'; ctx.lineWidth = 7; ctx.stroke(); }
+  } else body(47, null, col, 3);
+  body(41, null, '#e2d6c1', 6);
+  if (shelfF !== null) {
+    if (sq) { ctx.save(); ctx.beginPath(); ctx.moveTo(C.x, C.y); ctx.arc(C.x, C.y, 80, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, shelfF)); ctx.closePath(); ctx.clip(); body(41, null, empty ? '#c96a4a' : '#d9a95b', 6); ctx.restore(); }
+    else arc(C.x, C.y, 41, shelfF, empty ? '#c96a4a' : '#d9a95b', 6);
+  }
+  body(36, '#3a312a');
+  ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center';
+  const nm = (name || '').toUpperCase(); ctx.font = `600 ${nm.length > 6 ? 13 : 19}px "Avenir Next", Futura, sans-serif`;
+  ctx.fillText(nm.slice(0, 10), C.x, C.y + 7);
+}
+function drawPark(k, L) {
+  const p = L.plots[k], x = blockX(p[0]), y = blockY(p[1]);
+  ctx.fillStyle = '#3a322b'; rrect(x - 6, y - 6, B + 12, B + 12, 16); ctx.fill();
+  ctx.fillStyle = '#3f6e35'; rrect(x, y, B, B, 18); ctx.fill();
+  ctx.strokeStyle = '#c9b48e99'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(x + 10, y + B - 20); ctx.quadraticCurveTo(x + B / 2, y + 20, x + B - 10, y + B - 30); ctx.stroke();
+  const r = seededRng(k * 97 + 5);
+  for (let i = 0; i < 9; i++) circle(x + 18 + r() * (B - 36), y + 18 + r() * (B - 36), 8 + r() * 9, r() < .5 ? '#4d8340' : '#386130');
+  circle(x + B / 2, y + B / 2, 9, '#7aa6b8'); circle(x + B / 2, y + B / 2, 4, '#cfe6ee');
+  ctx.fillStyle = '#c9a77a'; rrect(x + 20, y + B - 22, 22, 6, 2); ctx.fill(); rrect(x + B - 44, y + 18, 22, 6, 2); ctx.fill();
+}
+function drawRoasteryBuilding(k, L, prog) {
+  const pc = plotCenter(k, L), bx = blockX(L.plots[k][0]), by = blockY(L.plots[k][1]);
+  ctx.fillStyle = '#5a5149'; rrect(bx, by, B, B, 12); ctx.fill();
+  const X = pc.x, Y = pc.y + 6;
+  ctx.fillStyle = '#3b322b'; rrect(X - 50, Y - 30, 100, 76, 9); ctx.fill();
+  ctx.fillStyle = '#a35b27'; rrect(X - 50, Y - 40, 100, 66, 9); ctx.fill();
+  ctx.fillStyle = '#7d4520'; ctx.fillRect(X - 50, Y + 14, 100, 12);
+  for (const [dx, inner] of [[-26, '#3a312a'], [26, '#e2a95a']]) { circle(X + dx, Y - 44, 17, '#2f2823'); circle(X + dx, Y - 44, 13, '#f6ecd9'); circle(X + dx, Y - 44, 8, inner); }
+  circle(X, Y - 6, 18, '#f6ecd9'); circle(X, Y - 6, 15, null, '#d8ccb6', 4);
+  arc(X, Y - 6, 15, prog, '#2b241f', 4);
+  ctx.fillStyle = '#2b241f'; ctx.beginPath(); ctx.ellipse(X, Y - 6, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.font = '15px Menlo, monospace'; ctx.fillStyle = '#d9c9ae'; ctx.textAlign = 'center';
+  ctx.fillText('R O A S T E R Y', X, by - 10);
+  return { X, Y };
+}
+
 function renderMap(dt, lag) {
   if (ptrs.size === 0 && (Math.abs(vel.x) > 0.05 || Math.abs(vel.y) > 0.05)) {
     cam.x -= vel.x * dt * 60; cam.y -= vel.y * dt * 60; clampCam();
     vel.x *= Math.pow(0.004, dt); vel.y *= Math.pow(0.004, dt);
   }
   const s = VW / cam.w, now = performance.now();
+  const V = VIEW;                                   // visiting a friend's city?
+  const L = V ? V.layout : LAYOUT;
+  const parks = V ? V.parks : S.parks;
+  const rPlot = V ? V.roasteryPlot : (R() ? R().plot : null);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = '#2f2823'; ctx.fillRect(0, 0, VW, VH);
   ctx.setTransform(DPR * s, 0, 0, DPR * s, -cam.x * DPR * s, -cam.y * DPR * s);
-  if (staticMap) ctx.drawImage(staticMap, -200, -200, MAP_W + 400, MAP_H + 400);
+  const img = V ? V.static : staticMap;
+  if (img) ctx.drawImage(img, -200, -200, MAP_W + 400, MAP_H + 400);
+
+  for (const k of parks || []) drawPark(k, L);
 
   // roastery route + building
-  const r = R();
-  if (r) {
-    const pc = plotCenter(r.plot), pts = [[CAFE.x, CAFE.y], ...RROUTE.pts, [pc.x, pc.y]];
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.strokeStyle = S.supply.src === 'roastery' ? '#e8c690' : '#e8c69055'; ctx.lineWidth = 16;
-    ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
-    ctx.lineCap = 'butt';
-    const bx = blockX(PLOTS[r.plot][0]), by = blockY(PLOTS[r.plot][1]);
-    ctx.fillStyle = '#5a5149'; rrect(bx, by, B, B, 12); ctx.fill();
-    const X = pc.x, Y = pc.y + 6;
-    ctx.fillStyle = '#3b322b'; rrect(X - 50, Y - 30, 100, 76, 9); ctx.fill();
-    ctx.fillStyle = '#a35b27'; rrect(X - 50, Y - 40, 100, 66, 9); ctx.fill();
-    ctx.fillStyle = '#7d4520'; ctx.fillRect(X - 50, Y + 14, 100, 12);
-    for (const [dx, inner] of [[-26, '#3a312a'], [26, '#e2a95a']]) { circle(X + dx, Y - 44, 17, '#2f2823'); circle(X + dx, Y - 44, 13, '#f6ecd9'); circle(X + dx, Y - 44, 8, inner); }
-    circle(X, Y - 6, 18, '#f6ecd9'); circle(X, Y - 6, 15, null, '#d8ccb6', 4);
-    const batch = rBatch(), parts = blendParts(r.blend);
-    const roasting = parts.every(([o, f]) => (r.green[o] || 0) >= batch * f - 1e-6) && r.roasted + batch <= rRoastCap();
-    arc(X, Y - 6, 15, Math.min(1, r.prog + (roasting && S.speed ? lag / FLAMES[r.flame].time : 0)), '#2b241f', 4);
-    ctx.fillStyle = '#2b241f'; ctx.beginPath(); ctx.ellipse(X, Y - 6, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
-    const bags = Math.min(4, Math.ceil(r.roasted / Math.max(1, rRoastCap() / 4)));
-    for (let k = 0; k < bags; k++) { ctx.fillStyle = '#d9a95b'; rrect(X - 50 + k * 26, Y + 52, 20, 14, 3); ctx.fill(); }
-    ctx.font = '15px Menlo, monospace'; ctx.fillStyle = '#d9c9ae'; ctx.textAlign = 'center';
-    ctx.fillText('R O A S T E R Y', X, by - 10);
-    if (S.speed > 0 && roasting && Math.random() < dt * 3) puff(X + (Math.random() - .5) * 16, Y - 62, '#c8b08c', 5 + Math.random() * 5);
+  const r = V ? null : R();
+  if (rPlot !== null && rPlot !== undefined) {
+    if (r) {
+      const pc = plotCenter(r.plot), pts = [[CAFE.x, CAFE.y], ...RROUTE.pts, [pc.x, pc.y]];
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.strokeStyle = S.supply.src === 'roastery' ? '#e8c690' : '#e8c69055'; ctx.lineWidth = 14;
+      ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+    let prog = 0, roasting = false;
+    if (r) {
+      const batch = rBatch(), parts = blendParts(r.blend);
+      roasting = parts.every(([o, f]) => (r.green[o] || 0) >= batch * f - 1e-6) && r.roasted + batch <= rRoastCap();
+      prog = Math.min(1, r.prog + (roasting && S.speed ? lag / FLAMES[r.flame].time : 0));
+    }
+    const { X, Y } = drawRoasteryBuilding(rPlot, L, prog);
+    if (r) {
+      const bags = Math.min(4, Math.ceil(r.roasted / Math.max(1, rRoastCap() / 4)));
+      for (let k = 0; k < bags; k++) { ctx.fillStyle = '#d9a95b'; rrect(X - 50 + k * 26, Y + 52, 20, 14, 3); ctx.fill(); }
+      if (S.speed > 0 && roasting && Math.random() < dt * 3) puff(X + (Math.random() - .5) * 16, Y - 62, '#c8b08c', 5 + Math.random() * 5);
+    }
   }
 
-  // café SGØK with visible equipment
-  const C = CAFE, cs = eq('seats'), dec = eq('decor');
-  const chairs = [4, 8, 12, 16][cs];
-  for (let k = 0; k < chairs; k++) {
-    const a = (k / chairs) * Math.PI * 2 + 0.3;
-    if (Math.abs(Math.sin(a)) > 0.92 && Math.cos(a) > -0.1 && Math.sin(a) > 0) continue; // keep the door clear
-    const x = C.x + Math.cos(a) * 66, y = C.y + Math.sin(a) * 66;
-    ctx.fillStyle = '#c9a77a'; rrect(x - 5, y - 5, 10, 10, 3); ctx.fill();
+  drawTraffic(dt);
+
+  // café
+  if (V) drawCafe(L, V.look, V.equip, V.name, now, null, false);
+  else {
+    drawCafe(L, S.cafe.look, S.cafe.equip, S.cafe.name, now, S.cafe.shelf / shelfCap(), S.cafe.shelf < 4);
+    const C = CAFE;
+    if (eq('music') && Math.random() < dt * 0.8) floatText(C.x + 30 + Math.random() * 20, C.y - 40, '♪', '#d9a95b');
+    if (S.cafe.shelf < 1 && Math.sin(now / 200) > 0) { circle(C.x + 40, C.y - 40, 13, '#c96a4a'); ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', C.x + 40, C.y - 34); }
+    if (S.cafe.shelf > 0 && Math.random() < dt * 1.5) puff(C.x + (Math.random() - .5) * 10, C.y - 26, '#f6ecd9', 3 + Math.random() * 3);
   }
-  if (cs >= 3) { ctx.fillStyle = '#8e2f22'; rrect(C.x - 70, C.y + 74, 140, 6, 3); ctx.fill(); }
-  for (let k = 0; k < dec * 2; k++) { const a = -Math.PI * 0.75 + k * 0.42; circle(C.x + Math.cos(a) * 82, C.y + Math.sin(a) * 82, 7, k % 2 ? '#4d8340' : '#3f6e35'); }
-  if (dec >= 2) { ctx.globalAlpha = 0.18 + 0.05 * Math.sin(now / 600); circle(C.x, C.y, 96, '#ffcf86'); ctx.globalAlpha = 1; }
-  const shelfF = S.cafe.shelf / shelfCap();
-  circle(C.x, C.y, 52, '#f6ecd9');
-  circle(C.x, C.y, 47, null, '#8e2f22', 3);
-  circle(C.x, C.y, 41, null, '#e2d6c1', 7);
-  arc(C.x, C.y, 41, shelfF, S.cafe.shelf < 4 ? '#c96a4a' : '#d9a95b', 7);
-  circle(C.x, C.y, 36, '#3a312a');
-  ctx.fillStyle = '#f6ecd9'; ctx.font = '600 20px "Avenir Next", Futura, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText('SGØK', C.x, C.y + 7);
-  ctx.font = '15px Menlo, monospace'; ctx.fillStyle = '#d9c9ae'; ctx.textAlign = 'left';
-  ctx.fillText('S G Ø K   ·   C A F É', C.x + 76, C.y + 6);
-  if (eq('music') && Math.random() < dt * 0.8) floatText(C.x + 30 + Math.random() * 20, C.y - 40, '♪', '#d9a95b');
-  if (S.cafe.shelf < 1 && Math.sin(now / 200) > 0) { circle(C.x + 40, C.y - 40, 13, '#c96a4a'); ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', C.x + 40, C.y - 34); }
-  if (S.cafe.shelf > 0 && Math.random() < dt * 1.5) puff(C.x + (Math.random() - .5) * 10, C.y - 26, '#f6ecd9', 3 + Math.random() * 3);
 
   // puffs
   for (let k = puffs.length - 1; k >= 0; k--) {
@@ -1423,44 +1757,50 @@ function renderMap(dt, lag) {
   }
   ctx.globalAlpha = 1;
 
-  // walkers
-  for (let k = walkers.length - 1; k >= 0; k--) {
-    const w = walkers[k], a = w.path[w.i], b = w.path[w.i + 1];
-    w.t += dt * w.speed * Math.max(1, S.speed) / Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (w.t >= 1) { w.i++; w.t = 0; if (w.i >= w.path.length - 1) { walkers.splice(k, 1); continue; } }
-    const c1 = w.path[w.i], c2 = w.path[w.i + 1];
-    circle(c1[0] + (c2[0] - c1[0]) * w.t, c1[1] + (c2[1] - c1[1]) * w.t, 5, w.lost ? '#c96a4a' : '#f6ecd9');
+  if (!V) {
+    // customers
+    for (let k = walkers.length - 1; k >= 0; k--) {
+      const w = walkers[k], a = w.path[w.i], b = w.path[w.i + 1];
+      w.t += dt * w.speed * Math.max(1, S.speed) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (w.t >= 1) { w.i++; w.t = 0; if (w.i >= w.path.length - 1) { walkers.splice(k, 1); continue; } }
+      const c1 = w.path[w.i], c2 = w.path[w.i + 1];
+      circle(c1[0] + (c2[0] - c1[0]) * w.t, c1[1] + (c2[1] - c1[1]) * w.t, 5, w.lost ? '#c96a4a' : '#f6ecd9');
+    }
+    // supplier courier (interpolated)
+    const o = S.supply.order;
+    if (o) {
+      let pos = o.pos;
+      if (S.speed && o.st === 'in') pos = Math.min(COURIER_ROUTE.len, pos + COURIER_SPEED * lag);
+      if (S.speed && o.st === 'out') pos = Math.max(0, pos - COURIER_SPEED * lag);
+      const p = pointOn(COURIER_ROUTE, pos);
+      drawVan(p, o.st === 'out' ? -1 : 1, o.sup === 'automat' ? '#b9b2a6' : '#dfe8c9', o.sup === 'automat' ? '#555' : '#4c8a3f');
+      if (o.st !== 'out') { ctx.font = '13px Menlo, monospace'; ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center'; ctx.fillText(String(o.qty), p.x, p.y - 20); }
+    }
+    if (r) {
+      const v = r.van, sp = VAN_SPEED[r.equip.van];
+      let pos = v.pos;
+      if (S.speed && v.st === 'toRoastery') pos = Math.min(RROUTE.len, pos + sp * lag);
+      if (S.speed && v.st === 'toCafe') pos = Math.max(0, pos - sp * lag);
+      const p = pointOn(RROUTE, pos);
+      drawVan(p, v.dir, '#f6ecd9', '#8e2f22');
+      if (v.load > 0) { ctx.font = '13px Menlo, monospace'; ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center'; ctx.fillText(String(v.load), p.x, p.y - 20); }
+    }
+    ctx.font = '600 18px Menlo, monospace'; ctx.textAlign = 'center';
+    for (let k = floaters.length - 1; k >= 0; k--) {
+      const f = floaters[k]; f.t += dt;
+      if (f.t > 1.3) { floaters.splice(k, 1); continue; }
+      ctx.globalAlpha = Math.max(0, 1 - f.t / 1.3); ctx.fillStyle = f.color; ctx.fillText(f.txt, f.x, f.y - f.t * 40);
+    }
+    ctx.globalAlpha = 1;
   }
 
-  // supplier courier (interpolated)
-  const o = S.supply.order;
-  if (o) {
-    let pos = o.pos;
-    if (S.speed && o.st === 'in') pos = Math.min(COURIER_ROUTE.len, pos + COURIER_SPEED * lag);
-    if (S.speed && o.st === 'out') pos = Math.max(0, pos - COURIER_SPEED * lag);
-    const p = pointOn(COURIER_ROUTE, pos);
-    drawVan(p, o.st === 'out' ? -1 : 1, o.sup === 'automat' ? '#b9b2a6' : '#dfe8c9', o.sup === 'automat' ? '#555' : '#4c8a3f');
-    if (o.st !== 'out') { ctx.font = '13px Menlo, monospace'; ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center'; ctx.fillText(String(o.qty), p.x, p.y - 20); }
-  }
-  // own van (interpolated)
-  if (r) {
-    const v = r.van, sp = VAN_SPEED[r.equip.van];
-    let pos = v.pos;
-    if (S.speed && v.st === 'toRoastery') pos = Math.min(RROUTE.len, pos + sp * lag);
-    if (S.speed && v.st === 'toCafe') pos = Math.max(0, pos - sp * lag);
-    const p = pointOn(RROUTE, pos);
-    drawVan(p, v.dir, '#f6ecd9', '#8e2f22');
-    if (v.load > 0) { ctx.font = '13px Menlo, monospace'; ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center'; ctx.fillText(String(v.load), p.x, p.y - 20); }
-  }
-
-  // floating numbers
-  ctx.font = '600 18px Menlo, monospace'; ctx.textAlign = 'center';
-  for (let k = floaters.length - 1; k >= 0; k--) {
-    const f = floaters[k]; f.t += dt;
-    if (f.t > 1.3) { floaters.splice(k, 1); continue; }
-    ctx.globalAlpha = Math.max(0, 1 - f.t / 1.3); ctx.fillStyle = f.color; ctx.fillText(f.txt, f.x, f.y - f.t * 40);
-  }
-  ctx.globalAlpha = 1;
+  // daylight: warm wash by day, deep blue by night
+  const day = daylight();
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (day > 0) { ctx.fillStyle = `rgba(255,236,205,${0.13 * day})`; ctx.fillRect(0, 0, VW, VH); }
+  if (day < 1) { ctx.fillStyle = `rgba(12,14,34,${0.22 * (1 - day)})`; ctx.fillRect(0, 0, VW, VH); }
+  if (WEATHER && (WEATHER.kind === 'cloud' || WEATHER.kind === 'fog' || WEATHER.kind === 'rain')) { ctx.fillStyle = WEATHER.kind === 'fog' ? 'rgba(200,200,200,.12)' : 'rgba(60,70,80,.08)'; ctx.fillRect(0, 0, VW, VH); }
+  drawWeather(dt);
 }
 
 // ---------- main loop ----------
@@ -1497,5 +1837,5 @@ save();
 requestAnimationFrame(frame);
 cloudBoot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__beanies = { get S() { return S; }, tick, rawDemand, serviceCap, salesRate, catchUp };
+window.__beanies = { get S() { return S; }, tick, rawDemand, serviceCap, salesRate, catchUp, startVisit, endVisit, setWeather: w => { WEATHER = w; } };
 })();

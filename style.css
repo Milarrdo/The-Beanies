@@ -226,3 +226,26 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;heigh
 .acct b{font-size:11px;letter-spacing:.2em}
 .acct p{margin:6px 0 4px;font-size:13px}
 .card{max-height:calc(100vh - 40px);overflow-y:auto}
+
+/* ---------- v4 ---------- */
+#receipts{width:168px;font-size:10.5px;padding:8px 10px 12px}
+#receipts .rc.new{animation:rcIn .45s cubic-bezier(.2,.9,.3,1.3)}
+@keyframes rcIn{0%{transform:translateY(-14px) scale(.96);background:#d9a95b55}100%{transform:none;background:transparent}}
+@media (orientation:portrait){
+  #receipts{width:140px;font-size:9.5px}
+  #dock{gap:8px}
+  .dock-btn{width:56px;height:56px}
+  .dock-btn svg{width:20px;height:20px}
+  .dock-btn span{font-size:7.5px}
+}
+.swatches{display:flex;gap:10px;flex-wrap:wrap}
+.swatches button{width:40px;height:40px;border-radius:50%;border:3px solid #f6ecd9;box-shadow:0 0 0 1.5px #2b241f33;cursor:pointer}
+.swatches button.on{box-shadow:0 0 0 3px var(--ink)}
+#visit{position:absolute;left:50%;transform:translateX(-50%);top:calc(14px + var(--safe-t));z-index:12;background:var(--cream);color:var(--ink);border-radius:16px;
+  padding:10px 12px 10px 16px;display:flex;gap:10px;align-items:center;box-shadow:0 8px 30px #000a;max-width:calc(100vw - 20px)}
+#visit.hidden{display:none}
+#visit b{display:block;letter-spacing:.08em;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42vw}
+#visit small{font-size:11px;color:#6b6157}
+#visit .btn{padding:10px 12px;font-size:10.5px}
+body.visiting #hud,body.visiting #dock,body.visiting #event{display:none}
+.lb{cursor:pointer}
