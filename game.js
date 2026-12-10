@@ -65,8 +65,13 @@ function newState() {
     roastery: null,
     goal: 0, daily: null, event: null, nextEvent: 240,
     stats: { cups: 0, earned: 0, invested: 0, milk: 0, sacks: 0, batches: 0, orders: 0, paidOrders: 0, deliveries: 0, equipBought: 0, sold: {} },
+    profile: null, hist: { m: {}, long: [] }, ui: { receipts: true }, pendingFriend: null,
     lastActive: Date.now(), created: Date.now(),
   };
+}
+function fillDefaults() {
+  const d = newState();
+  for (const k of ['hist', 'ui', 'pendingFriend', 'profile']) if (S[k] === undefined) S[k] = d[k];
 }
 function newRoastery(plot) {
   return {
@@ -80,6 +85,7 @@ let S;
 try { S = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { S = null; }
 if (!S || S.v !== 4) S = newState();
 ['beanies-save-v1', 'beanies-save-v2', 'beanies-save-v3'].forEach(k => localStorage.removeItem(k));
+fillDefaults();
 let RROUTE = S.roastery ? roasteryRoute(S.roastery.plot) : null;
 
 function save() {
@@ -306,7 +312,7 @@ function tick(dt) {
       S.money += m.price - extra;
       S.stats.cups++; S.stats.earned += m.price; S.stats.sold[id] = (S.stats.sold[id] || 0) + 1;
       if (d.tags.includes('milk')) S.stats.milk++;
-      if (!silent) fx.sale(m.price);
+      if (!silent) fx.sale(m.price, id);
     } else {
       c.rep = Math.max(0.4, c.rep - 0.01);
       if (!silent) { fx.lost(); fx.warn('shelf'); }
@@ -544,8 +550,8 @@ function floatText(x, y, txt, color) { if (floaters.length < 12) floaters.push({
 function puff(x, y, color, size) { if (puffs.length < 40) puffs.push({ x, y, color, size, t: 0, vx: (Math.random() - .5) * 10 }); }
 let lastSaleFloat = 0;
 const warnCool = { shelf: 0, green: 0, money: 0 };
-fx.sale = price => {
-  spawnWalker(false);
+fx.sale = (price, id) => {
+  spawnWalker(false); histSale(price); addReceipt(id, price);
   const now = performance.now();
   if (now - lastSaleFloat > 500) { floatText(CAFE.x, CAFE.y - 62, `+${price}`, '#e8c690'); lastSaleFloat = now; }
 };
@@ -581,7 +587,7 @@ function refreshPanel() { if (panelKind) openPanel(panelKind, panelTab, true, pa
 function openPanel(kind, tab, keepScroll, arg) {
   const scroll = keepScroll ? panel.scrollTop : 0;
   if (arg !== undefined) panelArg = arg;
-  panelKind = kind; panelTab = tab || { cafe: 'info', roastery: 'roast', goals: 'goals', plot: 'plot' }[kind];
+  panelKind = kind; panelTab = tab || { cafe: 'info', roastery: 'roast', goals: 'goals', plot: 'plot', stats: 'stats', board: 'friends' }[kind];
   if (kind !== 'roastery' || panelTab !== 'blend') draft = null;
   const Bd = BUILD[kind];
   panel.innerHTML = Bd.html();
@@ -963,22 +969,10 @@ function welcomeBack(r) {
     ${r.secs >= MAX_OFFLINE ? '<p style="font-size:12px">Away time is counted up to 8 hours.</p>' : ''}
     <button class="btn" data-ok>Collect</button>`, m => { m.querySelector('[data-ok]').onclick = hideModal; });
 }
-function menu() {
-  showModal(`<div class="logo">BEANIES</div><p>Version 3 · ${S.cafe.name}, Brno</p>
-    <div class="stats"><div><b>${fmt(companyValue())}</b><span>Company value Kč</span></div><div><b>${fmt(S.stats.cups)}</b><span>Cups all time</span></div></div>
-    <p style="font-size:12px">Leaderboard with friends arrives with accounts.</p>
-    <button class="btn" data-ok>Resume</button>
-    <button class="btn ghost" data-reset>Start over</button>`, m => {
-    m.querySelector('[data-ok]').onclick = hideModal;
-    const r = m.querySelector('[data-reset]'); let armed = false;
-    r.onclick = () => {
-      if (!armed) { armed = true; r.textContent = 'Tap again to erase everything'; r.style.background = '#c96a4a'; r.style.color = '#fff'; return; }
-      S = newState(); save(); location.reload();
-    };
-  });
-}
 $('#menu-btn').onclick = menu;
 $('#goals-btn').onclick = () => panelKind === 'goals' ? closePanel() : openPanel('goals');
+$('#stats-btn').onclick = () => panelKind === 'stats' ? closePanel() : openPanel('stats');
+$('#board-btn').onclick = () => { if (panelKind === 'board') return closePanel(); boardData = null; boardTried = false; openPanel('board', 'friends'); };
 $('#event').onclick = () => { const E = curEvent(); if (E) toast(`${E.icon} ${E.name.toUpperCase()} · ${E.desc.toUpperCase()}`); };
 modal.addEventListener('click', e => { if (e.target === modal) hideModal(); });
 document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { S.speed = +b.dataset.speed; updateSpeedUI(); });
@@ -1088,6 +1082,238 @@ function renderCoach() {
   arrowEl.style.transform = `translate(${cx - 12}px, ${below ? r.y + r.h + 4 + bob : r.y - 26 - bob}px) rotate(${below ? 0 : 180}deg)`;
 }
 
+// ---------- stats, receipts, leaderboard, onboarding, account ----------
+const Cloud = window.BeaniesCloud;
+function histSale(price) {
+  const k = Math.floor(Date.now() / 60000), m = S.hist.m;
+  const e = m[k] || (m[k] = [0, 0]); e[0]++; e[1] += price;
+}
+function histPrune() {
+  const k = Math.floor(Date.now() / 60000);
+  for (const key of Object.keys(S.hist.m)) if (+key < k - 70) delete S.hist.m[key];
+}
+function histLong() {
+  const L = S.hist.long;
+  L.push([Date.now(), Math.round(companyValue()), S.stats.cups]);
+  if (L.length > 1200) S.hist.long = L.filter((_, i) => i % 2 === 0 || i === L.length - 1);
+}
+
+// receipts strip
+const receiptsEl = $('#receipts'), receiptQ = [];
+let receiptDirty = false;
+function addReceipt(id, price) {
+  const staff = staffDefs(), who = staff.length ? staff[Math.floor(Math.random() * staff.length)].name : 'You';
+  receiptQ.unshift({ name: DRINKS[id].name, price, who });
+  if (receiptQ.length > 4) receiptQ.length = 4;
+  receiptDirty = true;
+}
+function renderReceipts() {
+  receiptsEl.classList.toggle('hidden', S.tut < 5 || !receiptQ.length);
+  receiptsEl.classList.toggle('closed', !S.ui.receipts);
+  if (!receiptDirty) return; receiptDirty = false;
+  receiptsEl.querySelector('.list').innerHTML = receiptQ.map((r, i) => `<div class="rc" style="opacity:${1 - i * 0.2}"><span>${r.name.toUpperCase()}</span><span>${r.price} KČ</span><small>${r.who.toUpperCase()}</small></div>`).join('');
+}
+receiptsEl.onclick = () => { S.ui.receipts = !S.ui.receipts; renderReceipts(); };
+
+// stats panel
+const statIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#2b241f"/><rect x="15" y="28" width="5" height="10" fill="#d9a95b"/><rect x="23.5" y="20" width="5" height="18" fill="#d9a95b"/><rect x="32" y="14" width="5" height="24" fill="#d9a95b"/></svg>`;
+BUILD.stats = {
+  html: () => head(statIcon, 'STATS', `${S.cafe.name} · ${S.profile ? S.profile.chain.toUpperCase() : ''}`) + `
+    <div class="sec"><div class="lbl"><span>Last hour · cups per minute</span><span data-k="hourTot"></span></div><canvas class="chart" data-k="hourChart"></canvas>
+      <div class="row hint" style="margin-top:4px"><span>60 min ago</span><span>now</span></div></div>
+    <div class="sec"><div class="lbl"><span>Since you started · company value</span><span data-k="growth"></span></div><canvas class="chart" data-k="longChart"></canvas>
+      <div class="row hint" style="margin-top:4px"><span data-k="since"></span><span>now</span></div></div>
+    <div class="sec two">
+      <div><div class="lbl">Cups all time</div><div class="big" data-k="cupsAll"></div></div>
+      <div><div class="lbl">Earned all time</div><div class="big" data-k="earnAll" style="font-size:26px"></div></div></div>
+    <div class="sec"><div class="lbl">Top drinks</div><div data-k="top"></div></div>`,
+  bind() {
+    let t0 = 0;
+    return () => {
+      const now = Date.now(), k = Math.floor(now / 60000);
+      const mins = []; let cups = 0, rev = 0;
+      for (let i = 59; i >= 0; i--) { const e = S.hist.m[k - i] || [0, 0]; mins.push(e[0]); cups += e[0]; rev += e[1]; }
+      setK('hourTot', `${fmt(cups)} cups · ${fmt(rev)} Kč`);
+      drawBars(panel.querySelector('[data-k=hourChart]'), mins);
+      const L = S.hist.long.concat([[now, Math.round(companyValue()), S.stats.cups]]);
+      drawLine(panel.querySelector('[data-k=longChart]'), L.map(p => p[1]));
+      setK('growth', `${fmt(companyValue())} Kč`);
+      setK('since', new Date(S.created).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
+      setK('cupsAll', fmt(S.stats.cups)); setK('earnAll', fmt(S.stats.earned) + ' Kč');
+      const tot = Object.values(S.stats.sold).reduce((a, b) => a + b, 0) || 1;
+      setK('top', Object.entries(S.stats.sold).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) =>
+        `<div style="padding:5px 0"><div class="row"><span>${DRINKS[id].name}</span><span>${fmt(n)}×</span></div><div class="bar" style="height:6px;margin-top:4px"><i style="width:${n / tot * 100}%"></i></div></div>`).join('') || '<div class="hint">Nothing sold yet.</div>');
+    };
+  },
+};
+function prepCanvas(c) {
+  const w = c.clientWidth, h = c.clientHeight, d = Math.min(3, devicePixelRatio || 1);
+  if (c.width !== Math.round(w * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+  const x = c.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, w, h); return [x, w, h];
+}
+function drawBars(c, vals) {
+  if (!c) return; const [x, w, h] = prepCanvas(c);
+  const max = Math.max(4, ...vals), bw = w / vals.length;
+  x.strokeStyle = '#2b241f14'; x.lineWidth = 1;
+  for (let i = 1; i <= 3; i++) { x.beginPath(); x.moveTo(0, h - h * i / 4); x.lineTo(w, h - h * i / 4); x.stroke(); }
+  vals.forEach((v, i) => { const bh = v / max * (h - 6); x.fillStyle = i === vals.length - 1 ? '#8e2f22' : '#d9a95b'; x.fillRect(i * bw + 1, h - bh, Math.max(1, bw - 2), bh); });
+  x.fillStyle = '#6b6157'; x.font = '10px Menlo, monospace'; x.fillText(String(max), 2, 10);
+}
+function drawLine(c, vals) {
+  if (!c) return; const [x, w, h] = prepCanvas(c);
+  if (vals.length < 2) { x.fillStyle = '#6b6157'; x.font = '12px sans-serif'; x.fillText('Collecting data…', 8, h / 2); return; }
+  const max = Math.max(...vals), min = Math.min(0, ...vals), rng = max - min || 1;
+  const px = i => i / (vals.length - 1) * w, py = v => h - 4 - (v - min) / rng * (h - 10);
+  x.beginPath(); vals.forEach((v, i) => i ? x.lineTo(px(i), py(v)) : x.moveTo(px(i), py(v)));
+  x.lineTo(w, h); x.lineTo(0, h); x.closePath(); x.fillStyle = '#d9a95b33'; x.fill();
+  x.beginPath(); vals.forEach((v, i) => i ? x.lineTo(px(i), py(v)) : x.moveTo(px(i), py(v)));
+  x.strokeStyle = '#8e2f22'; x.lineWidth = 2; x.stroke();
+}
+
+// leaderboard panel
+const trophyIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#2b241f"/><path d="M18 15h16v6a8 8 0 0 1-16 0zM26 29v6M20 37h12" stroke="#d9a95b" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>`;
+let boardData = null, boardLoading = false, boardTried = false;
+async function loadBoard() {
+  if (boardLoading || boardTried) return; boardLoading = true; boardTried = true;
+  try { await syncNow(); boardData = await Cloud.leaderboard(); } catch (e) { boardData = null; }
+  boardLoading = false; if (panelKind === 'board') refreshPanel();
+}
+BUILD.board = {
+  html: () => {
+    const online = Cloud.status === 'online', code = Cloud.profile ? Cloud.profile.friend_code : '…';
+    const list = boardData ? (panelTab === 'global' ? boardData.global : boardData.friends) : null;
+    return head(trophyIcon, 'LEADERBOARD', 'COMPANY VALUE') + tabs([['friends', 'FRIENDS'], ['global', 'ALL PLAYERS']]) + (!online
+      ? `<div class="sec"><div class="hint">Offline — the leaderboard needs an internet connection. Your game is still saved on this device.</div></div>`
+      : `<div class="sec">${!list ? '<div class="hint">Loading…</div>' : list.map((p, i) => `<div class="lb ${p.id === boardData.me ? 'me' : ''}"><span class="pos">${i + 1}</span>
+          <div><b>${esc(p.nickname)}</b><small>${esc(p.chain)} · ${fmt(p.cups)} cups</small></div><span class="val">${fmt(p.value)} Kč</span></div>`).join('')}
+          ${list && list.length < 2 && panelTab !== 'global' ? '<div class="hint">Add friends below to compete with them.</div>' : ''}</div>
+        <div class="sec"><div class="lbl"><span>Your friend code</span></div>
+          <div class="row"><b style="font-size:24px;letter-spacing:.2em">${code}</b><button class="btn" data-k="share">Invite</button></div></div>
+        <div class="sec"><div class="lbl">Add a friend</div>
+          <div class="row" style="gap:8px"><input class="inp" data-k="fcode" placeholder="ABC-123" maxlength="7" autocapitalize="characters"><button class="btn" data-k="addf">Add</button></div></div>`);
+  },
+  bind() {
+    if (!boardData && Cloud.status === 'online') loadBoard();
+    const sh = panel.querySelector('[data-k=share]');
+    if (sh) sh.onclick = async () => {
+      const code = Cloud.profile && Cloud.profile.friend_code; if (!code) return;
+      const url = location.origin + location.pathname + '?friend=' + code;
+      const text = `Come run a coffee chain with me in Beanies! My friend code: ${code}`;
+      try { if (navigator.share) await navigator.share({ title: 'Beanies', text, url }); else { await navigator.clipboard.writeText(text + ' ' + url); toast('INVITE LINK COPIED'); } } catch (e) {}
+    };
+    const ad = panel.querySelector('[data-k=addf]');
+    if (ad) ad.onclick = async () => {
+      const code = panel.querySelector('[data-k=fcode]').value.trim().toUpperCase(); if (!code) return;
+      const r = await Cloud.addFriend(code);
+      if (r && r.ok) { toast('FRIEND ADDED!'); boardData = null; boardTried = false; loadBoard(); }
+      else toast(r && r.error === 'self' ? 'THAT IS YOUR OWN CODE' : 'NO PLAYER WITH THAT CODE', true);
+    };
+    return null;
+  },
+};
+const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// onboarding: name yourself and your chain
+function onboarding() {
+  showModal(`<div class="logo">BEANIES</div><p>Your own coffee chain in Brno. First, a few names.</p>
+    <label class="fld">Your nickname<input class="inp" data-k="nick" maxlength="20" placeholder="e.g. Milarrdo"></label>
+    <label class="fld">Name of your coffee chain<input class="inp" data-k="chain" maxlength="24" placeholder="e.g. SGØK Coffee"></label>
+    <label class="fld">Name of your first café<input class="inp" data-k="cafe" maxlength="16" value="${esc(S.cafe.name)}"></label>
+    <button class="btn" data-ok>Open the café</button>`, m => {
+    m.querySelector('[data-ok]').onclick = () => {
+      const nick = m.querySelector('[data-k=nick]').value.trim(), chain = m.querySelector('[data-k=chain]').value.trim(), cafe = m.querySelector('[data-k=cafe]').value.trim();
+      if (!nick || !chain) { toast('PICK A NICKNAME AND A CHAIN NAME', true); return; }
+      S.profile = { nick, chain }; if (cafe) S.cafe.name = cafe;
+      save(); hideModal(); syncNow();
+    };
+  });
+}
+
+// settings + account (from the ☰ menu)
+function menu() {
+  const email = Cloud.email, online = Cloud.status === 'online';
+  showModal(`<div class="logo">BEANIES</div><p>${esc(S.profile ? S.profile.nick : '')} · ${esc(S.profile ? S.profile.chain : '')}</p>
+    <div class="stats"><div><b>${fmt(companyValue())}</b><span>Company value Kč</span></div><div><b>${fmt(S.stats.cups)}</b><span>Cups all time</span></div></div>
+    <label class="fld">Nickname<input class="inp" data-k="nick" maxlength="20" value="${esc(S.profile ? S.profile.nick : '')}"></label>
+    <label class="fld">Coffee chain<input class="inp" data-k="chain" maxlength="24" value="${esc(S.profile ? S.profile.chain : '')}"></label>
+    <label class="fld">First café<input class="inp" data-k="cafe" maxlength="16" value="${esc(S.cafe.name)}"></label>
+    <button class="btn" data-save>Save names</button>
+    <div class="acct"><b>ACCOUNT</b><p>${!online ? 'Offline — progress is saved on this device.' : email ? `Linked to ${esc(email)}. Your progress syncs to every device.` : 'Guest account. Add your email to play on your iPad too.'}</p>
+      ${online && !email ? `<button class="btn ghost" data-link>Add email (keep this progress)</button>` : ''}
+      ${online ? `<button class="btn ghost" data-signin>I already have an account</button>` : ''}</div>
+    <button class="btn" data-ok>Resume</button>
+    <button class="btn ghost" data-reset>Start over</button>`, m => {
+    m.querySelector('[data-ok]').onclick = hideModal;
+    m.querySelector('[data-save]').onclick = () => {
+      const nick = m.querySelector('[data-k=nick]').value.trim(), chain = m.querySelector('[data-k=chain]').value.trim(), cafe = m.querySelector('[data-k=cafe]').value.trim();
+      if (nick && chain) S.profile = { nick, chain };
+      if (cafe) S.cafe.name = cafe;
+      save(); syncNow(); toast('NAMES SAVED'); hideModal();
+    };
+    const l = m.querySelector('[data-link]'); if (l) l.onclick = () => emailFlow('link');
+    const si = m.querySelector('[data-signin]'); if (si) si.onclick = () => emailFlow('signin');
+    const r = m.querySelector('[data-reset]'); let armed = false;
+    r.onclick = () => {
+      if (!armed) { armed = true; r.textContent = 'Tap again to erase everything'; r.style.background = '#c96a4a'; r.style.color = '#fff'; return; }
+      const prof = S.profile; S = newState(); S.profile = prof; save(); syncNow().then(() => location.reload());
+    };
+  });
+}
+function emailFlow(mode) {
+  showModal(`<h2>${mode === 'link' ? 'ADD EMAIL' : 'SIGN IN'}</h2>
+    <p>${mode === 'link' ? 'We send you a 6-digit code. Your current progress stays and syncs.' : 'Enter the email you linked on your other device. We send you a 6-digit code.'}</p>
+    <label class="fld">Email<input class="inp" data-k="email" type="email" autocomplete="email" inputmode="email"></label>
+    <button class="btn" data-send>Send code</button>
+    <label class="fld hidden" data-k="codeBox">Code from the email<input class="inp" data-k="code" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></label>
+    <button class="btn hidden" data-verify>Confirm</button>
+    <button class="btn ghost" data-cancel>Cancel</button>`, m => {
+    const email = () => m.querySelector('[data-k=email]').value.trim();
+    m.querySelector('[data-cancel]').onclick = hideModal;
+    m.querySelector('[data-send]').onclick = async () => {
+      if (!email()) return;
+      const err = mode === 'link' ? await Cloud.linkEmail(email()) : await Cloud.sendCode(email());
+      if (err) { toast(mode === 'signin' && /not found|signups/i.test(err) ? 'NO ACCOUNT WITH THIS EMAIL YET' : 'COULD NOT SEND THE CODE · ' + err.toUpperCase().slice(0, 60), true); return; }
+      toast('CODE SENT · CHECK YOUR EMAIL');
+      m.querySelector('[data-k=codeBox]').classList.remove('hidden'); m.querySelector('[data-verify]').classList.remove('hidden');
+    };
+    m.querySelector('[data-verify]').onclick = async () => {
+      const code = m.querySelector('[data-k=code]').value.trim(); if (!code) return;
+      const err = mode === 'link' ? await Cloud.verifyLink(email(), code) : await Cloud.verifyCode(email(), code);
+      if (err) { toast('WRONG OR EXPIRED CODE', true); return; }
+      if (mode === 'link') { toast('EMAIL ADDED · PROGRESS SYNCS NOW'); hideModal(); syncNow(); return; }
+      const cloud = await Cloud.pullSave();
+      if (cloud) { S = cloud; localStorage.setItem(SAVE_KEY, JSON.stringify(S)); toast('SIGNED IN · LOADING YOUR GAME'); setTimeout(() => location.reload(), 800); }
+      else { toast('SIGNED IN'); hideModal(); syncNow(); }
+    };
+  });
+}
+
+// cloud sync
+let syncing = false, lastPush = 0;
+async function syncNow() {
+  if (Cloud.status !== 'online' || syncing || !S.profile) return;
+  syncing = true;
+  try { await Cloud.ensureProfile(S.profile.nick, S.profile.chain); S.lastActive = Date.now(); await Cloud.pushSave(S, companyValue(), S.stats.cups); lastPush = Date.now(); } catch (e) {}
+  syncing = false;
+}
+async function cloudBoot() {
+  const u = await Cloud.init();
+  if (!u) return;
+  try {
+    const cloud = await Cloud.pullSave();
+    if (cloud && cloud.v === S.v && (cloud.lastActive || 0) > (S.lastActive || 0) + 5000) {
+      S = cloud; RROUTE = S.roastery ? roasteryRoute(S.roastery.plot) : null;
+      fillDefaults();
+      const r = catchUp((Date.now() - S.lastActive) / 1000); save();
+      toast('LOADED YOUR LATEST PROGRESS FROM THE CLOUD');
+      if (r && r.secs >= 60) welcomeBack(r);
+    }
+    if (S.profile) await syncNow();
+    const pf = S.pendingFriend || new URLSearchParams(location.search).get('friend');
+    if (pf) { S.pendingFriend = pf; const res = await Cloud.addFriend(pf); if (res && (res.ok || res.error === 'self' || res.error === 'not_found')) { S.pendingFriend = null; if (res.ok) toast('FRIEND ADDED FROM YOUR INVITE!'); history.replaceState(null, '', location.pathname); } }
+  } catch (e) {}
+}
+
 // ---------- render ----------
 const cache = {};
 function put(key, node, attr, val) { if (cache[key] !== val) { cache[key] = val; if (attr === 'text') node.textContent = val; else node.setAttribute(attr, val); } }
@@ -1117,6 +1343,8 @@ function renderHUD(dt) {
   put('value', valueEl, 'text', `VALUE ${fmt(companyValue())} KČ`);
   ensureDaily();
   goalsBtn.classList.toggle('hidden', S.tut < 5);
+  $('#stats-btn').classList.toggle('hidden', S.tut < 5);
+  $('#board-btn').classList.toggle('hidden', S.tut < 5 || !S.profile);
   speedPill.classList.toggle('hidden', !feat('speed'));
   const claim = (GOALS[S.goal] && GOALS[S.goal].p(S, G) >= 1) || (feat('daily') && S.daily.tasks.some(t => !t.claimed && dailyProgress(t) >= 1));
   goalsBadge.classList.toggle('hidden', !claim);
@@ -1239,11 +1467,13 @@ function renderMap(dt, lag) {
 }
 
 // ---------- main loop ----------
-let last = performance.now(), acc = 0, saveT = 0, panelT = 0;
+let last = performance.now(), acc = 0, saveT = 0, panelT = 0, histT = 0;
 function frame(now) {
   const dt = Math.min(0.25, (now - last) / 1000); last = now;
   if (S.speed > 0) { acc += dt * S.speed; while (acc >= 0.1) { tick(0.1); acc -= 0.1; } }
-  renderMap(dt, S.speed ? acc : 0); renderHUD(dt); renderCoach();
+  renderMap(dt, S.speed ? acc : 0); renderHUD(dt); renderCoach(); renderReceipts();
+  histT += dt; if (histT > 60) { histT = 0; histLong(); histPrune(); }
+  if (Date.now() - lastPush > 30000) syncNow();
   panelT += dt; if (panelUpdate && panelT > 0.3) { panelT = 0; panelUpdate(); }
   saveT += dt; if (saveT > 5) { saveT = 0; save(); }
   S.lastActive = Date.now();
@@ -1251,7 +1481,7 @@ function frame(now) {
 }
 let hiddenAt = null;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hiddenAt = Date.now(); save(); }
+  if (document.hidden) { hiddenAt = Date.now(); save(); syncNow(); }
   else {
     const away = (Date.now() - (hiddenAt || S.lastActive)) / 1000; hiddenAt = null;
     const r = catchUp(away); last = performance.now();
@@ -1262,10 +1492,13 @@ addEventListener('pagehide', save);
 
 // ---------- boot ----------
 fitCamera(); updateSpeedUI(); ensureDaily();
+if (!S.hist.long.length) histLong();
 const r0 = catchUp((Date.now() - (S.lastActive || Date.now())) / 1000);
 if (r0 && r0.secs >= 60) welcomeBack(r0);
+if (!S.profile) onboarding();
 save();
 requestAnimationFrame(frame);
+cloudBoot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__beanies = { get S() { return S; }, tick, rawDemand, serviceCap, salesRate, catchUp };
 })();

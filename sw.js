@@ -1,6 +1,6 @@
 // Beanies service worker — offline play, picks up updates in the background
-const CACHE = 'beanies-v3-1';
-const FILES = ['./', 'index.html', 'style.css', 'data.js', 'game.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'beanies-v3-2';
+const FILES = ['./', 'index.html', 'style.css', 'vendor/supabase.js', 'cloud.js', 'data.js', 'game.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -10,7 +10,7 @@ self.addEventListener('activate', e => {
 });
 // network first (fresh updates), cache fallback (offline)
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(
     fetch(e.request).then(res => {
       const copy = res.clone();

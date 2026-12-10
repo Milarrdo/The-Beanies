@@ -41,14 +41,25 @@
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke-width="2"/><circle cx="12" cy="12" r="5" fill="none" stroke-width="2"/><circle cx="12" cy="12" r="1.6"/></svg>
       <span>GOALS</span><i class="badge hidden"></i>
     </button>
+    <button class="dock-btn hidden" id="stats-btn" aria-label="Stats">
+      <svg viewBox="0 0 24 24"><rect x="4" y="13" width="3.5" height="7" rx="1"/><rect x="10.25" y="8" width="3.5" height="12" rx="1"/><rect x="16.5" y="4" width="3.5" height="16" rx="1"/></svg>
+      <span>STATS</span>
+    </button>
+    <button class="dock-btn hidden" id="board-btn" aria-label="Leaderboard">
+      <svg viewBox="0 0 24 24"><path d="M7 4h10v4a5 5 0 0 1-10 0zM12 13v4M8 20h8M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>FRIENDS</span>
+    </button>
 
   </nav>
 
   <div id="coach" class="hidden"><div class="spot"></div><div class="arrow"></div><div class="bubble"><p></p><button class="btn">Got it</button></div></div>
+  <div id="receipts" class="hidden"><div class="list"></div><i class="tag">🧾</i></div>
   <div id="toast" class="hidden"></div>
   <div id="panel" class="hidden"></div>
   <div id="modal" class="hidden"></div>
 </div>
+<script src="vendor/supabase.js"></script>
+<script src="cloud.js"></script>
 <script src="data.js"></script>
 <script src="game.js"></script>
 </body>
