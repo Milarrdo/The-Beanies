@@ -22,6 +22,14 @@ const DRINKS = {
   hotchoc:    { name: 'Hot Chocolate', shots: 0, extra: 16, fair: 70, pop: 0.7, tags: ['hot', 'milk', 'sweet'], needs: 'choc' },
   coldbrew:   { name: 'Cold Brew',     shots: 2, extra: 3,  fair: 80, pop: 0.9, tags: ['cold'], needs: 'cold' },
   icedlatte:  { name: 'Iced Latte',    shots: 1, extra: 12, fair: 85, pop: 1.1, tags: ['cold', 'milk'], needs: 'cold' },
+  // seasonal specials (appear automatically during their season)
+  punch:      { name: 'Christmas Punch',     shots: 0, extra: 14, fair: 80, pop: 1.4, tags: ['hot', 'sweet'], season: 'christmas' },
+  gingerlatte:{ name: 'Gingerbread Latte',   shots: 1, extra: 13, fair: 95, pop: 1.5, tags: ['hot', 'milk', 'sweet'], season: 'christmas', needs: 'milk' },
+  pumpkin:    { name: 'Pumpkin Spice Latte', shots: 1, extra: 13, fair: 95, pop: 1.5, tags: ['hot', 'milk', 'sweet'], season: 'autumn', needs: 'milk' },
+  tonic:      { name: 'Espresso Tonic',      shots: 1, extra: 9,  fair: 85, pop: 1.4, tags: ['cold'], season: 'summer' },
+  lemonade:   { name: 'Elderflower Lemonade',shots: 0, extra: 8,  fair: 65, pop: 1.3, tags: ['cold', 'sweet'], season: 'summer' },
+  eastercap:  { name: 'Hazelnut Cappuccino', shots: 1, extra: 11, fair: 85, pop: 1.4, tags: ['hot', 'milk', 'sweet'], season: 'easter', needs: 'milk' },
+  rosemocha:  { name: 'Rose Mocha',          shots: 1, extra: 15, fair: 95, pop: 1.4, tags: ['hot', 'milk', 'sweet'], season: 'valentine', needs: 'milk' },
 };
 
 // roasted-coffee suppliers. rep = reputation % needed before they will sell to you
@@ -121,11 +129,15 @@ const GOALS = [
   { text: 'Serve The Homies 25 times',        reward: 20000, p: s => (s.stats.homies || 0) / 25 },
   { text: 'Run 5 cafés',                      reward: 50000, p: s => s.cafes.length / 5 },
   { text: 'Earn 200 000 Kč from sales',       reward: 25000, p: s => s.stats.earned / 200000 },
-  { text: 'Reach company value 500 000 Kč',   reward: 40000, p: (s, G) => G.companyValue() / 500000 },
+  { text: 'Reach company value 400 000 Kč',   reward: 30000, unlock: ['praha'],          p: (s, G) => G.companyValue() / 400000 },
+  { text: 'Open a café in Praha',             reward: 40000, p: s => +(s.city === 'praha' || !!(s.cityData && s.cityData.praha)) },
   { text: 'Roast Gesha',                      reward: 60000, p: s => +(!!s.roastery && (s.roastery.blend.parts.gesha || 0) > 0) },
-  { text: 'Reach company value 2 000 000 Kč', reward: 150000, p: (s, G) => G.companyValue() / 2000000 },
+  { text: 'Reach company value 1 200 000 Kč', reward: 80000, unlock: ['bratislava'],     p: (s, G) => G.companyValue() / 1200000 },
+  { text: 'Open a café in Bratislava',        reward: 100000, p: s => +(s.city === 'bratislava' || !!(s.cityData && s.cityData.bratislava)) },
+  { text: 'Run 12 cafés across your cities',  reward: 150000, p: s => (s.cafes.length + Object.values(s.cityData || {}).reduce((a, c) => a + c.cafes.length, 0)) / 12 },
+  { text: 'Reach company value 5 000 000 Kč', reward: 300000, p: (s, G) => G.companyValue() / 5000000 },
 ];
-const FEATURE_NAMES = { supply: 'Coffee suppliers', menu: 'Drinks menu', equipment: 'Café equipment', staff: 'Baristas', speed: 'Fast forward', daily: 'Daily tasks', roastery: 'Your own roastery', events: 'City events', network: 'More cafés', warehouse: 'Warehouse' };
+const FEATURE_NAMES = { supply: 'Coffee suppliers', menu: 'Drinks menu', equipment: 'Café equipment', staff: 'Baristas', speed: 'Fast forward', daily: 'Daily tasks', roastery: 'Your own roastery', events: 'City events', network: 'More cafés', warehouse: 'Warehouse', praha: 'Praha', bratislava: 'Bratislava' };
 
 // daily tasks (reset at local midnight). k = stat key counted since the day started
 const DAILY_POOL = [
@@ -146,6 +158,12 @@ const EVENTS = [
   { id: 'critic',   icon: '📝', name: 'A food critic visits', desc: 'Great coffee → big reputation boost', dur: 90, demand: 1.0, critic: true },
   { id: 'beansale', icon: '🌱', name: 'Importer sale',        desc: 'Green beans and supplier coffee −40%', dur: 180, demand: 1.0, beanMod: 0.6 },
   { id: 'milk',     icon: '🥛', name: 'Milk shortage',        desc: 'Milk drinks cost double to make', dur: 150, demand: 1.0, milkCost: 2 },
+  // random holidays & city festivals (with something to see on the map)
+  { id: 'coffeeday', icon: '☕', name: 'Coffee Day',            desc: 'Everyone wants coffee: +50% customers, coffee drinks win', dur: 180, demand: 1.5, drink: d => d.shots > 0 ? 1.3 : 0.8, fx: 'confetti' },
+  { id: 'majales',   icon: '🎈', name: 'Student Majáles',       desc: 'Students party in the streets: cheap drinks ×1.8', dur: 200, demand: 1.4, drink: d => d.fair <= 60 ? 1.8 : 0.9, fx: 'balloons' },
+  { id: 'fireworks', icon: '🎆', name: 'Fireworks show',        desc: 'The whole city is out tonight: +70% customers', dur: 150, demand: 1.7, fx: 'fireworks' },
+  { id: 'marathon',  icon: '🏃', name: 'City marathon',         desc: 'Runners want cold drinks, offices are empty', dur: 180, demand: 1.1, drink: d => d.tags.includes('cold') ? 2 : 0.8, fx: 'confetti' },
+  { id: 'museum',    icon: '🏛️', name: 'Museum Night',          desc: 'Tourists everywhere until late: fancy drinks sell', dur: 180, demand: 1.3, drink: d => d.fair >= 80 ? 1.5 : 0.9, fx: 'lanterns' },
   { id: 'bigcoffee',icon: '🐙', name: 'Big Coffee promo',     desc: 'A chain gives away free cups: −25% customers', dur: 150, demand: 0.75 },
 ];
 

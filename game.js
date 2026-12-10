@@ -43,12 +43,23 @@ function pointOn(R, d) {
   const s = R.segs[R.segs.length - 1]; return { x: s.x2, y: s.y2, ang: s.ang };
 }
 // ---------- city layout (unique per player, seeded) ----------
-const LANDMARKS = [
-  { id: 'spilberk', name: 'Špilberk',      i: 1, j: 3 },
-  { id: 'petrov',   name: 'Petrov',        i: 3, j: 3 },
-  { id: 'svobody',  name: 'nám. Svobody',  i: 4, j: 2 },
-  { id: 'station',  name: 'Hlavní nádraží',i: 6, j: 4 },
-];
+// ---------- cities ----------
+const CITIES = {
+  brno: { name: 'Brno', river: 'SVRATKA', park: 'LUŽÁNKY', lat: 49.195, lon: 16.608, tram: '#b8322a', price: 0,
+    landmarks: [{ id: 'spilberk', style: 'fortress', name: 'Špilberk' }, { id: 'petrov', style: 'church', name: 'Petrov' }, { id: 'svobody', style: 'square', name: 'nám. Svobody' }, { id: 'station', style: 'station', name: 'Hlavní nádraží' }],
+    districts: ['VEVEŘÍ', 'ZÁBRDOVICE', 'KRÁLOVO POLE', 'STARÉ BRNO', 'ŽIDENICE'], students: [[260, 60], [1250, 280]] },
+  praha: { name: 'Praha', river: 'VLTAVA', park: 'LETNÁ', lat: 50.087, lon: 14.421, tram: '#c22f2f', price: 100000,
+    landmarks: [{ id: 'hrad', style: 'castle', name: 'Pražský hrad' }, { id: 'tyn', style: 'church', name: 'Týnský chrám' }, { id: 'staromak', style: 'square', name: 'Staroměstské nám.' }, { id: 'hlnadr', style: 'station', name: 'Hlavní nádraží' }],
+    districts: ['MALÁ STRANA', 'KARLÍN', 'DEJVICE', 'SMÍCHOV', 'VINOHRADY'], students: [[200, 60], [900, 320]] },
+  bratislava: { name: 'Bratislava', river: 'DUNAJ', park: 'SAD J. KRÁĽA', lat: 48.148, lon: 17.107, tram: '#d0402c', price: 300000,
+    landmarks: [{ id: 'bhrad', style: 'whitecastle', name: 'Bratislavský hrad' }, { id: 'modry', style: 'bluechurch', name: 'Modrý kostolík' }, { id: 'hlavne', style: 'square', name: 'Hlavné námestie' }, { id: 'ufo', style: 'ufo', name: 'Most SNP · UFO' }],
+    districts: ['STARÉ MESTO', 'NIVY', 'KARLOVA VES', 'PETRŽALKA', 'RUŽINOV'], students: [[700, 420], [200, 80]] },
+};
+const LANDMARK_SPOTS = [[1, 3], [3, 3], [4, 2], [6, 4]];
+let CITY = 'brno';
+let LANDMARKS = [];
+function setCityGlobals(id) { CITY = id; LANDMARKS = CITIES[id].landmarks.map((l, k) => ({ ...l, i: LANDMARK_SPOTS[k][0], j: LANDMARK_SPOTS[k][1] })); }
+setCityGlobals('brno');
 const PARK_BLOCKS = [[3, 0], [4, 0]];
 const TRAM_Y = 720;                                  // tram line runs along this street
 const TRAM_STOPS = [[300, TRAM_Y], [1020, TRAM_Y], [1500, TRAM_Y]];
@@ -67,11 +78,11 @@ function genLayout(seed) {
     plots = []; for (let k = 0; k < 5; k++) plots.push(pick(free));
   }
   const cx = blockX(cafe[0]) + B / 2, cy = blockY(cafe[1]) + B / 2;
-  return { seed, cafeBlock: cafe, cafe: { x: cx, y: cy, door: [cx, 180 + 180 * cafe[1]] }, plots };
+  return { seed, city: CITY, cafeBlock: cafe, cafe: { x: cx, y: cy, door: [cx, 180 + 180 * cafe[1]] }, plots };
 }
 let LAYOUT, PLOTS;
 const plotCenter = (k, L) => { const p = (L || LAYOUT).plots[k]; return { x: blockX(p[0]) + B / 2, y: blockY(p[1]) + B / 2 }; };
-function applyLayout() { LAYOUT = genLayout(S.citySeed); PLOTS = LAYOUT.plots; }
+function applyLayout() { setCityGlobals(S.city || 'brno'); LAYOUT = genLayout(S.citySeed); PLOTS = LAYOUT.plots; }
 // location bonus of the café: parks nearby, tram stop, landmarks
 function locationInfo(c, parks, L) {
   L = L || LAYOUT; const out = [];
@@ -89,19 +100,20 @@ function locationInfo(c, parks, L) {
   return { demand, rep, out };
 }
 // which customer types live around a spot
-const ZONES = {
-  students: [[260, 60], [1250, 280]],
+const zones = () => ({
+  students: CITIES[CITY].students,
   tourists: LANDMARKS.map(l => [blockX(l.i) + B / 2, blockY(l.j) + B / 2]),
   office: [[blockX(4) + 70, blockY(2) + 70], [blockX(6) + 70, blockY(4) + 70], [1400, 820]],
   families: [[720, 60]],
   teens: [...TRAM_STOPS, [blockX(6) + 70, blockY(4) + 70]],
-};
+});
 function segmentMix(c, parks, L) {
   L = L || LAYOUT; const w = {};
   for (const k of Object.keys(SEGMENTS)) {
     if (k === 'homies') { w[k] = 0.035; continue; }
     let v = 0.15;
-    const pts = k === 'families' ? [...ZONES.families, ...(parks || []).map(p => { const q = plotCenter(p, L); return [q.x, q.y]; })] : ZONES[k];
+    const Z = zones();
+    const pts = k === 'families' ? [...Z.families, ...(parks || []).map(p => { const q = plotCenter(p, L); return [q.x, q.y]; })] : Z[k];
     for (const [x, y] of pts) v += Math.max(0, 1 - Math.hypot(x - c.x, y - c.y) / 480);
     w[k] = v;
   }
@@ -127,7 +139,7 @@ function newState() {
     v: 5, money: 1500, t: 0, speed: 1, feat: [], coach: [], tut: 0,
     citySeed: 1 + Math.floor(Math.random() * 1e9), parks: [],
     cafes: [newCafe('SGØK', null)],
-    roastery: null, warehouse: null, rival: null,
+    roastery: null, warehouse: null, rival: null, city: 'brno', cityData: {},
     goal: 0, daily: null, event: null, nextEvent: 240,
     stats: { cups: 0, earned: 0, invested: 0, milk: 0, sacks: 0, batches: 0, orders: 0, paidOrders: 0, deliveries: 0, equipBought: 0, homies: 0, sold: {} },
     profile: null, hist: { m: {}, long: [] }, ui: { receipts: true }, pendingFriend: null,
@@ -136,7 +148,8 @@ function newState() {
 }
 function fillDefaults() {
   const d = newState();
-  for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks', 'warehouse', 'rival']) if (S[k] === undefined) S[k] = d[k];
+  for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks', 'warehouse', 'rival', 'city', 'cityData']) if (S[k] === undefined) S[k] = d[k];
+  if (S.ui.music === undefined) { S.ui.music = true; S.ui.sfx = true; S.ui.ambient = true; }
   if (S.citySeed === undefined) S.citySeed = 0;   // older saves keep the original layout
   for (const c of S.cafes) { if (!c.look) c.look = d.cafes[0].look; if (!c.supply) c.supply = { src: 'automat', auto: true, order: null }; }
   if (S.stats.homies === undefined) S.stats.homies = 0;
@@ -168,6 +181,19 @@ function save() {
   S.lastActive = Date.now();
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {}
 }
+
+// ---------- cities: shared money, one map each ----------
+const CITY_KEYS = ['citySeed', 'parks', 'cafes', 'roastery', 'warehouse', 'rival'];
+const pickCity = () => Object.fromEntries(CITY_KEYS.map(k => [k, S[k]]));
+function withCity(id, fn) {          // run fn with another city's state swapped in (background simulation)
+  const keepData = pickCity(), keepCity = S.city, keepL = LAYOUT, keepCC = CC;
+  Object.assign(S, S.cityData[id]); S.city = id; setCityGlobals(id); CC = 0; applyLayout();
+  try { fn(); } finally {
+    S.cityData[id] = pickCity(); Object.assign(S, keepData); S.city = keepCity; CC = keepCC;
+    setCityGlobals(keepCity); LAYOUT = keepL; PLOTS = keepL.plots;
+  }
+}
+function newCityData(name) { return { citySeed: 1 + Math.floor(Math.random() * 1e9), parks: [], cafes: [Object.assign(newCafe(name, null), { menu: { espresso: { on: true, price: 45 }, americano: { on: true, price: 55 } } })], roastery: null, warehouse: null, rival: null }; }
 
 // ---------- current café (panels and per-café simulation work on C()) ----------
 let CC = 0;
@@ -205,21 +231,23 @@ const chainRep = () => Math.max(...S.cafes.map(c => repPct(c)));
 const shelfCap = (c = C()) => STORAGE_CAP[c.equip.storage];
 const staffMax = (c = C()) => 1 + c.equip.seats;
 const wages = (c = C()) => staffDefs(c).reduce((a, s) => a + s.wage, 0);
-const rentCost = (c = C()) => 1.0 + 0.4 * c.equip.seats;
-const costPerSec = () => S.cafes.reduce((a, c) => a + rentCost(c) + wages(c), 0) + (S.roastery ? ROASTERY_UPKEEP : 0) + (S.warehouse ? WH_UPKEEP : 0);
+const rentCost = (c = C()) => 1.2 + 0.5 * c.equip.seats;
+const cityCost = d => d.cafes.reduce((a, c) => a + rentCost(c) + wages(c), 0) + (d.roastery ? ROASTERY_UPKEEP : 0) + (d.warehouse ? WH_UPKEEP : 0);
+const costPerSec = () => cityCost(S);
 const serviceCap = (c = C()) => (OWNER_SKILL + staffDefs(c).reduce((a, s) => a + s.skill, 0)) * MACHINE_F[c.equip.espresso];
 const curEvent = () => S.event ? EVENTS.find(e => e.id === S.event.id) : null;
 const beanMod = () => (curEvent() && curEvent().beanMod) || 1;
 const supplierOpen = sp => chainRep() >= sp.rep;
 const drinkAvailable = (id, c = C()) => {
   if (id === 'espresso') return true;
+  if (DRINKS[id].season) return feat('menu') && typeof seasonActive === 'function' && seasonActive(DRINKS[id].season) && (!DRINKS[id].needs || c.equip[DRINKS[id].needs] >= 1);
   if (id === 'americano') return feat('menu');
   const d = DRINKS[id]; return !!d.needs && c.equip[d.needs] >= (d.needLvl || 1);
 };
 const menuCount = (c = C()) => Object.entries(c.menu).filter(([k, m]) => m.on && drinkAvailable(k, c)).length;
 const menuSlots = (c = C()) => 3 + c.equip.seats;
 const serveQ = (c = C()) => Math.min(5, c.q + GRINDER_Q[c.equip.grinder] + 0.1 * c.equip.espresso + (staffDefs(c).some(x => x.perk === 'quality') ? 0.15 : 0));
-const companyValue = () => Math.max(0, S.money) + S.stats.invested * 0.5;
+const companyValue = () => Math.max(0, S.money + S.stats.invested * 0.5);
 const G = { menuCount: () => Math.max(...S.cafes.map(c => menuCount(c))), companyValue, serveQ: () => Math.max(...S.cafes.map(c => serveQ(c))) };
 const locCache = {};
 const LOC = (c = C()) => {
@@ -418,7 +446,7 @@ function tickWarehouse(dt) {
 // ---------- Big Coffee: the rival chain ----------
 const RIVAL_Q = 2.5, RIVAL_REP = 77, RIVAL_RANGE = 650, MAX_BRANCHES = 3;
 const rivalBranchAt = k => S.rival && S.rival.branches.find(b => b.plot === k);
-function rivalPull(c = C()) {        // share of customers Big Coffee takes from café c (mild: never more than 40%)
+function rivalPull(c = C()) {        // share of customers Big Coffee takes from café c (never more than 50%)
   if (!S.rival) return { total: 0, list: [] };
   const p = cafePos(c), list = [];
   let total = 0;
@@ -426,10 +454,10 @@ function rivalPull(c = C()) {        // share of customers Big Coffee takes from
     const q = plotCenter(b.plot), d = Math.hypot(q.x - p.x, q.y - p.y);
     if (d > RIVAL_RANGE) continue;
     const adv = Math.max(0.15, Math.min(1.6, 1 + (RIVAL_Q - serveQ(c)) * 0.35 + (RIVAL_REP - repPct(c)) / 100));
-    const pull = 0.22 * (1 - d / RIVAL_RANGE) * adv * (b.health / 100);
+    const pull = 0.26 * (1 - d / RIVAL_RANGE) * adv * (b.health / 100);
     total += pull; list.push([b, pull]);
   }
-  return { total: Math.min(0.4, total), list };
+  return { total: Math.min(0.5, total), list };
 }
 function nearestCafe(k) {
   const q = plotCenter(k); let best = null, bd = 1e9;
@@ -512,7 +540,6 @@ function tickCafe(dt) {
 }
 function tick(dt) {
   S.t += dt;
-  S.money -= costPerSec() * dt;
   // events (only while actively playing)
   if (!silent && feat('events')) {
     if (S.event && S.t >= S.event.end) { S.event = null; S.nextEvent = S.t + 240 + Math.random() * 300; }
@@ -523,6 +550,16 @@ function tick(dt) {
       fx.event(E);
     }
   } else if (S.event && S.t >= S.event.end) S.event = null;
+  tickCity(dt);
+  const ids = Object.keys(S.cityData);
+  if (ids.length) { const was = silent; silent = true; for (const id of ids) withCity(id, () => tickCity(dt)); silent = was; }
+}
+function tickCity(dt) {
+  S.money -= costPerSec() * dt;
+  if (!silent) {
+    if (S.money < 0 && !S.ui.debt) { S.ui.debt = true; toast('IN DEBT · COSTS KEEP RUNNING — SELL MORE OR CUT STAFF', true); }
+    else if (S.money > 0 && S.ui.debt) S.ui.debt = false;
+  }
   tickRoastery(dt);
   tickWarehouse(dt);
   tickRival(dt);
@@ -588,7 +625,9 @@ resizeCanvas();
 const staticCache = {};          // seed → painted city bitmap
 let staticMap = null; const STATIC_K = 2;
 function buildStaticMap(L, done) {
-  if (staticCache[L.seed]) { done(staticCache[L.seed]); return; }
+  const cacheKey = (L.city || CITY) + ':' + L.seed, CT = CITIES[L.city || CITY];
+  if (staticCache[cacheKey]) { done(staticCache[cacheKey]); return; }
+  const LMS = CT.landmarks.map((l, k) => ({ ...l, i: LANDMARK_SPOTS[k][0], j: LANDMARK_SPOTS[k][1] }));
   const r = seededRng((L.seed || 7) + 11);
   const st = document.createElementNS(NS, 'svg');
   st.setAttribute('xmlns', NS);
@@ -607,7 +646,7 @@ function buildStaticMap(L, done) {
   el('path', { d: riverD, stroke: '#1f2a2c', 'stroke-width': 170, fill: 'none' }, st);
   el('path', { d: riverD, stroke: 'url(#water)', 'stroke-width': 160, fill: 'none' }, st);
   const txt = (t, x, y, a) => { const n = el('text', Object.assign({ x, y, 'font-family': 'Menlo, monospace', 'font-size': 15, 'letter-spacing': 2, fill: '#d9c9ae' }, a || {}), st); n.textContent = t; return n; };
-  txt('SVRATKA', 1320, 1000, { 'font-style': 'italic', opacity: .5 });
+  txt(CT.river, 1320, 1000, { 'font-style': 'italic', opacity: .5 });
   for (const bx of [540, 1260]) { el('rect', { x: bx - 22, y: 880, width: 44, height: 220, fill: '#3a312a' }, st); for (const off of [-14, 14]) el('line', { x1: bx + off, y1: 880, x2: bx + off, y2: 1100, stroke: '#d9a95b', 'stroke-width': 3, opacity: .8 }, st); }
   // tram rails
   for (const off of [-9, -3, 3, 9]) el('line', { x1: -200, y1: TRAM_Y + off, x2: MAP_W + 200, y2: TRAM_Y + off, stroke: off % 2 ? '#8a7f72' : '#8a7f72', 'stroke-width': 1.6, opacity: .55 }, st);
@@ -616,7 +655,7 @@ function buildStaticMap(L, done) {
   const lamps = el('g', {}, st), blocks = el('g', {}, st);
   const isPark = (i, j) => PARK_BLOCKS.some(([a, b]) => a === i && b === j);
   const isPlot = (i, j) => L.plots.some(([a, b]) => a === i && b === j);
-  const lm = (i, j) => LANDMARKS.find(l => l.i === i && l.j === j);
+  const lm = (i, j) => LMS.find(l => l.i === i && l.j === j);
   const roofs = ['#5a5149', '#544b44', '#5c4c45', '#4e4a46', '#5d5348', '#4c4642'];
   for (let j = 0; j < 5; j++) for (let i = 0; i < 9; i++) {
     if (isPark(i, j) || lm(i, j)) continue;
@@ -666,29 +705,29 @@ function buildStaticMap(L, done) {
   el('rect', { x: blockX(3), y: blockY(0) - 60, width: 2 * P - 40, height: B + 60, rx: 40, fill: '#3f6e35' }, park);
   el('path', { d: `M${blockX(3) + 20},${blockY(0) + 90} Q${blockX(3) + 160},${blockY(0) - 10} ${blockX(3) + 300},${blockY(0) + 80}`, stroke: '#c9b48e', 'stroke-width': 6, fill: 'none', opacity: .6 }, park);
   for (let k = 0; k < 24; k++) el('circle', { cx: blockX(3) + 20 + r() * 280, cy: blockY(0) - 30 + r() * 150, r: 9 + r() * 14, fill: r() < .5 ? '#4d8340' : '#386130' }, park);
-  txt('LUŽÁNKY', blockX(3) + 160, blockY(0) + B - 12, { 'text-anchor': 'middle', opacity: .7 });
+  txt(CT.park, blockX(3) + 160, blockY(0) + B - 12, { 'text-anchor': 'middle', opacity: .7 });
   // landmarks
-  for (const l of LANDMARKS) {
+  for (const l of LMS) {
     const x = blockX(l.i), y = blockY(l.j), cx = x + B / 2, cy = y + B / 2, g = el('g', {}, st);
-    if (l.id === 'spilberk') {
+    if (l.style === 'fortress') {
       el('circle', { cx, cy, r: 82, fill: '#3f6e35' }, g); el('circle', { cx, cy, r: 70, fill: '#4a7a3e' }, g);
       const star = []; for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5 - Math.PI / 2, rr = k % 2 ? 28 : 50; star.push(`${cx + Math.cos(a) * rr},${cy + Math.sin(a) * rr}`); }
       el('polygon', { points: star.join(' '), fill: '#8a7a68', stroke: '#5f5246', 'stroke-width': 3 }, g);
       el('rect', { x: cx - 18, y: cy - 18, width: 36, height: 36, fill: '#a39079' }, g);
       el('circle', { cx: cx + 22, cy: cy - 30, r: 46, fill: 'url(#glow)' }, lamps);
-    } else if (l.id === 'petrov') {
+    } else if (l.style === 'church' || l.style === 'bluechurch') {
       el('rect', { x: x - 6, y: y - 6, width: B + 12, height: B + 12, rx: 16, fill: '#3a322b' }, g);
       el('rect', { x: x + 4, y: y + 4, width: B - 8, height: B - 8, rx: 10, fill: '#4f5a3f' }, g);
       el('rect', { x: cx - 22, y: cy - 50, width: 44, height: 96, rx: 4, fill: '#9a8b79' }, g);
       el('path', { d: `M${cx - 22},${cy - 50} L${cx},${cy - 66} L${cx + 22},${cy - 50}Z`, fill: '#7d6f60' }, g);
       for (const dx of [-16, 16]) { el('rect', { x: cx + dx - 8, y: cy + 34, width: 16, height: 16, fill: '#6f8f86' }, g); el('path', { d: `M${cx + dx - 8},${cy + 34} L${cx + dx},${cy + 8} L${cx + dx + 8},${cy + 34}Z`, fill: '#5d8a7e' }, g); }
-    } else if (l.id === 'svobody') {
+    } else if (l.style === 'square') {
       el('rect', { x: x - 6, y: y - 6, width: B + 12, height: B + 12, rx: 16, fill: 'url(#cobble)' }, g);
       el('ellipse', { cx, cy, rx: 10, ry: 26, fill: '#1c1a19' }, g);
       el('ellipse', { cx: cx - 3, cy: cy - 6, rx: 3, ry: 12, fill: '#4a4744' }, g);
       for (let k = 0; k < 4; k++) el('rect', { x: x + 12 + k * 32, y: y + 10, width: 14, height: 8, rx: 2, fill: '#c9a77a' }, g);
       el('circle', { cx, cy, r: 70, fill: 'url(#glow)' }, lamps);
-    } else if (l.id === 'station') {
+    } else if (l.style === 'station') {
       el('rect', { x: x - 6, y: y - 6, width: B + 12, height: B + 12, rx: 16, fill: '#3a322b' }, g);
       el('rect', { x: x - 20, y: y + 20, width: B + 40, height: 60, rx: 6, fill: '#a3927c' }, g);
       el('rect', { x: x - 20, y: y + 20, width: B + 40, height: 12, rx: 4, fill: '#7d6f60' }, g);
@@ -696,10 +735,26 @@ function buildStaticMap(L, done) {
       el('rect', { x: cx - 10, y: y - 4, width: 20, height: 26, fill: '#8e7d68' }, g);
       el('circle', { cx, cy: y + 6, r: 6, fill: '#f6ecd9' }, g);
       el('circle', { cx, cy: y + 50, r: 90, fill: 'url(#glow)' }, lamps);
+    } else if (l.style === 'castle' || l.style === 'whitecastle') {
+      const wall = l.style === 'whitecastle' ? '#ece6d8' : '#a89a86', roof = l.style === 'whitecastle' ? '#b5462f' : '#5d7d70';
+      el('circle', { cx, cy, r: 84, fill: '#3f6e35' }, g);
+      el('rect', { x: cx - 58, y: cy - 30, width: 116, height: 60, rx: 4, fill: wall }, g);
+      el('rect', { x: cx - 50, y: cy - 22, width: 100, height: 44, rx: 2, fill: l.style === 'whitecastle' ? '#d9d1c0' : '#8f826f' }, g);
+      for (const [dx, dy] of [[-58, -30], [58, -30], [-58, 30], [58, 30]]) { el('rect', { x: cx + dx - 11, y: cy + dy - 11, width: 22, height: 22, rx: 3, fill: wall }, g); el('rect', { x: cx + dx - 7, y: cy + dy - 7, width: 14, height: 14, fill: roof }, g); }
+      if (l.style === 'castle') { el('rect', { x: cx - 12, y: cy - 42, width: 24, height: 60, fill: '#7d7262' }, g); el('path', { d: `M${cx - 12},${cy - 42} L${cx},${cy - 66} L${cx + 12},${cy - 42}Z`, fill: '#4f6f63' }, g); }
+      el('circle', { cx, cy, r: 80, fill: 'url(#glow)' }, lamps);
+    } else if (l.style === 'ufo') {
+      el('rect', { x: x - 6, y: y - 6, width: B + 12, height: B + 12, rx: 16, fill: '#3a322b' }, g);
+      el('line', { x1: cx - 70, y1: cy + 40, x2: cx + 70, y2: cy + 40, stroke: '#9aa5ad', 'stroke-width': 10 }, g);
+      el('path', { d: `M${cx - 50},${cy + 40} L${cx},${cy - 30} L${cx + 50},${cy + 40}`, stroke: '#9aa5ad', 'stroke-width': 6, fill: 'none' }, g);
+      el('ellipse', { cx, cy: cy - 34, rx: 34, ry: 12, fill: '#c9d2d8' }, g);
+      el('ellipse', { cx, cy: cy - 38, rx: 16, ry: 7, fill: '#8fa0aa' }, g);
+      el('circle', { cx, cy: cy - 34, r: 70, fill: 'url(#glow)' }, lamps);
     }
-    txt(l.name.toUpperCase(), cx, l.id === 'station' ? y + B + 14 : y + B + 2, { 'text-anchor': 'middle', 'font-size': 12, opacity: .75 });
+    if (l.style === 'bluechurch') { el('rect', { x: cx - 22, y: cy - 50, width: 44, height: 96, rx: 4, fill: '#8fb4d4' }, g); el('path', { d: `M${cx - 22},${cy - 50} L${cx},${cy - 66} L${cx + 22},${cy - 50}Z`, fill: '#5b8fbd' }, g); el('rect', { x: cx - 8, y: cy + 30, width: 16, height: 30, fill: '#5b8fbd' }, g); }
+    txt(l.name.toUpperCase(), cx, l.style === 'station' ? y + B + 14 : y + B + 2, { 'text-anchor': 'middle', 'font-size': 12, opacity: .75 });
   }
-  [['VEVEŘÍ', 250, 640], ['ZÁBRDOVICE', 1180, 880], ['KRÁLOVO POLE', 330, 120], ['STARÉ BRNO', 160, 1070], ['ŽIDENICE', 1350, 140]]
+  [[250, 640], [1180, 880], [330, 120], [160, 1070], [1350, 140]].map(([x, y], k) => [CT.districts[k], x, y])
     .forEach(([t, x, y]) => txt(t, x, y, { 'font-family': 'Avenir Next, Futura, sans-serif', 'font-size': 34, 'letter-spacing': 17, fill: '#ffffff12', 'font-weight': 600 }));
   el('circle', { cx: L.cafe.x, cy: L.cafe.y, r: 130, fill: 'url(#bigglow)' }, st);
   for (const [i, j] of L.plots) {
@@ -713,7 +768,7 @@ function buildStaticMap(L, done) {
     const c = document.createElement('canvas');
     c.width = (MAP_W + 400) * STATIC_K; c.height = (MAP_H + 400) * STATIC_K;
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    staticCache[L.seed] = c; done(c);
+    staticCache[cacheKey] = c; done(c);
   };
   img.src = url;
 }
@@ -819,6 +874,7 @@ function puff(x, y, color, size) { if (puffs.length < 40) puffs.push({ x, y, col
 let lastSaleFloat = 0, lastHomies = 0;
 const warnCool = { shelf: 0, green: 0, money: 0 };
 fx.sale = (price, id, seg, tip) => {
+  Sound.sfx(tip ? 'tip' : 'sale');
   spawnWalker(false); histSale(price + (tip || 0)); addReceipt(id, price, seg, tip);
   const now = performance.now();
   const cp = cafePos(C());
@@ -827,7 +883,7 @@ fx.sale = (price, id, seg, tip) => {
 };
 fx.lost = () => spawnWalker(true);
 fx.delivered = (n, p) => { p = p || cafePos(C()); floatText(p.x - 60, p.y + 80, `+${n} ☕`, '#f6ecd9'); };
-fx.batch = n => { const c = plotCenter(R().plot); floatText(c.x, c.y - 70, `+${n}`, '#f6ecd9'); for (let k = 0; k < 5; k++) puff(c.x + (Math.random() - .5) * 40, c.y - 50, '#d9c3a0', 7 + Math.random() * 7); };
+fx.batch = n => { Sound.sfx('roast'); const c = plotCenter(R().plot); floatText(c.x, c.y - 70, `+${n}`, '#f6ecd9'); for (let k = 0; k < 5; k++) puff(c.x + (Math.random() - .5) * 40, c.y - 50, '#d9c3a0', 7 + Math.random() * 7); };
 fx.event = E => toast(`${E.icon} ${E.name.toUpperCase()} · ${E.desc.toUpperCase()}`);
 fx.warn = kind => {
   if (S.tut < TUT_STEPS.length) return;
@@ -841,7 +897,8 @@ fx.warn = kind => {
 
 // ---------- toast ----------
 let toastTimer = null; const toastQ = [];
-function toast(msg, warn) { if (toastQ.length > 4) toastQ.shift(); toastQ.push({ msg, warn }); if (!toastTimer) nextToast(); }
+function toast(msg, warn) {
+  if (warn) Sound.sfx('warn'); else if (/COMPLETE|UNLOCKED|OPEN!|CLOSED ITS|PETITION WORKED|DONE/.test(msg)) Sound.sfx('success'); if (toastQ.length > 4) toastQ.shift(); toastQ.push({ msg, warn }); if (!toastTimer) nextToast(); }
 function nextToast() {
   const t = $('#toast'), item = toastQ.shift();
   if (!item) { t.classList.add('hidden'); toastTimer = null; return; }
@@ -858,6 +915,7 @@ function openPanel(kind, tab, keepScroll, arg) {
   const scroll = keepScroll ? panel.scrollTop : 0;
   if (arg !== undefined && arg !== null) panelArg = arg;
   if (kind === 'cafe') { if (arg === undefined || arg === null) { if (panelKind !== 'cafe') panelArg = 0; } CC = panelArg; }
+  Sound.sfx('click');
   panelKind = kind; panelTab = tab || { cafe: 'info', roastery: 'roast', goals: 'goals', plot: 'plot', stats: 'stats', board: 'friends' }[kind];
   if (kind !== 'roastery' || panelTab !== 'blend') draft = null;
   const Bd = BUILD[kind];
@@ -967,13 +1025,13 @@ function bindLook() {
 }
 function menuHTML() {
   const ids = Object.keys(DRINKS).filter(id => drinkAvailable(id));
-  const locked = Object.keys(DRINKS).filter(id => !drinkAvailable(id) && DRINKS[id].needs);
+  const locked = Object.keys(DRINKS).filter(id => !drinkAvailable(id) && DRINKS[id].needs && (!DRINKS[id].season || seasonActive(DRINKS[id].season)));
   return `<div class="sec"><div class="lbl"><span>Drinks on the menu</span><span data-k="slots"></span></div>
     ${ids.map(id => {
       const d = DRINKS[id], m = C().menu[id] || (C().menu[id] = { on: false, price: d.fair });
       return `<div class="drink ${m.on ? '' : 'off'}" data-drink="${id}">
         <button class="chk ${m.on ? 'on' : ''}" data-act="toggle" aria-label="On menu"></button>
-        <div><b>${d.name}</b><small>${d.shots ? d.shots + (d.shots > 1 ? ' shots' : ' shot') : 'no coffee'} · costs ${d.extra} Kč · fair ${d.fair} Kč</small>
+        <div><b>${d.name}${d.season && SEASON_INFO[d.season] ? ` <span style="font-size:11px">${SEASON_INFO[d.season].icon} LIMITED</span>` : ''}</b><small>${d.shots ? d.shots + (d.shots > 1 ? ' shots' : ' shot') : 'no coffee'} · costs ${d.extra} Kč · fair ${d.fair} Kč</small>
           <div class="bar" style="height:5px;margin-top:6px"><i data-k="attr-${id}"></i></div></div>
         <div class="pr"><button data-act="minus">−</button><span data-k="price-${id}">${m.price} Kč</span><button data-act="plus">+</button></div></div>`;
     }).join('')}
@@ -1045,7 +1103,7 @@ function bindEquip() {
     if (!next || S.money < next.cost) return;
     S.money -= next.cost; S.stats.invested += next.cost; S.stats.equipBought++; C().equip[k]++;
     for (const id of Object.keys(DRINKS)) if (drinkAvailable(id) && !C().menu[id]) C().menu[id] = { on: menuCount() < menuSlots(), price: DRINKS[id].fair };
-    toast(`BOUGHT · ${next.label.toUpperCase()}`); save(); refreshPanel();
+    toast(`BOUGHT · ${next.label.toUpperCase()}`); Sound.sfx('buy'); save(); refreshPanel();
   });
   return () => panel.querySelectorAll('[data-eq]').forEach(b => { const n = EQUIP[b.dataset.eq].levels[eq(b.dataset.eq) + 1]; b.disabled = !n || S.money < n.cost; });
 }
@@ -1432,6 +1490,8 @@ const FEATURE_COACH = {
     { target: 'rivalPlot', text: 'Big Coffee opened a branch near you. Tap it to see what it does.', done: () => panelKind === 'rival' },
     { target: '[data-k="hpBar"]', text: 'Beat them with better coffee and reputation — their customers will leave. At 85% reputation you can also start a petition.', ok: true, need: 'rival' },
   ],
+  praha: [{ target: '#hud .city h1', text: 'Praha is unlocked! Tap the city name any time to see your cities.', ok: true }],
+  bratislava: [{ target: '#hud .city h1', text: 'Bratislava is unlocked! Tap the city name to expand there.', ok: true }],
   roasteryBuilt: [
     { target: 'roastery', text: 'Your roastery! Tap it.', done: () => panelKind === 'roastery' },
     { target: '[data-k="useOwn"]', text: 'Supply SGØK with your own roast. Your van will deliver it.', ok: true, need: 'roastery' },
@@ -1639,13 +1699,46 @@ BUILD.board = {
 };
 const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// ---------- city picker ----------
+function switchCity(id) {
+  if (id === S.city) return;
+  closePanel(); hideModal();
+  S.cityData[S.city] = pickCity();
+  Object.assign(S, S.cityData[id]); delete S.cityData[id];
+  S.city = id; CC = 0; applyLayout();
+  staticMap = null; buildStaticMap(LAYOUT, c => { staticMap = c; });
+  walkers.length = 0; fitCamera(); fetchWeather();
+  toast(`WELCOME TO ${CITIES[id].name.toUpperCase()}`); save();
+}
+function cityPicker() {
+  const rows = Object.entries(CITIES).map(([id, c]) => {
+    const here = id === S.city, owned = here || !!S.cityData[id], unlocked = id === 'brno' || feat(id);
+    const n = here ? S.cafes.length : owned ? S.cityData[id].cafes.length : 0;
+    return `<div class="rs ${unlocked ? '' : 'locked'}"><div><b>${c.name.toUpperCase()}</b><small>${owned ? `${n} café${n > 1 ? 's' : ''}${here ? ' · you are here' : ''}` : unlocked ? `Open your first café here · ${fmt(c.price)} Kč` : 'Unlocks with a goal'}</small></div>
+      ${here ? '<span style="font-size:11px;letter-spacing:.16em">HERE</span>' : owned ? `<button class="btn" data-go="${id}">Go</button>` : `<button class="btn" data-open="${id}" ${unlocked && S.money >= c.price ? '' : 'disabled'}>Open</button>`}</div>`;
+  }).join('');
+  showModal(`<h2>YOUR CITIES</h2><p>Money is shared. Every city has its own cafés, roastery and customers, and keeps running while you are elsewhere.</p><div style="text-align:left">${rows}</div><button class="btn ghost" data-x>Close</button>`, m => {
+    m.querySelector('[data-x]').onclick = hideModal;
+    m.querySelectorAll('[data-go]').forEach(b => b.onclick = () => switchCity(b.dataset.go));
+    m.querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
+      const id = b.dataset.open, c = CITIES[id];
+      if (S.money < c.price) return;
+      S.money -= c.price; S.stats.invested += c.price;
+      const base = S.profile ? S.profile.chain.split(' ')[0] : S.cafes[0].name;
+      S.cityData[id] = newCityData(`${base} ${c.name.slice(0, 3).toUpperCase()}`);
+      switchCity(id);
+    });
+  });
+}
+$('#hud .city h1').onclick = cityPicker;
+
 // visiting a friend's city
 const visitEl = $('#visit');
 function startVisit(p) {
   const c = p.city;
   if (!c) { toast(`${(p.nickname || 'THIS PLAYER').toUpperCase()} HASN'T OPENED THEIR CITY YET`, true); return; }
-  const layout = genLayout(c.seed || 0);
-  VIEW = { id: p.id, nick: p.nickname, chain: p.chain, likes: p.likes || 0, layout, static: staticCache[layout.seed] || null,
+  const prevCity = CITY; setCityGlobals(c.city || 'brno'); const layout = genLayout(c.seed || 0); setCityGlobals(prevCity);
+  VIEW = { city: c.city || 'brno', id: p.id, nick: p.nickname, chain: p.chain, likes: p.likes || 0, layout, static: staticCache[(c.city || 'brno') + ':' + layout.seed] || null,
     parks: c.parks || [], roasteryPlot: c.roasteryPlot ?? null, warehousePlot: c.warehousePlot ?? null, rivalPlots: c.rivalPlots || [], name: c.name || p.chain,
     cafes: (c.cafes || [{ plot: null, name: c.name, look: c.look, equip: c.equip }]).map(x => ({ name: x.name || p.chain, look: x.look || { color: 'red', shape: 'round', awning: false }, equip: x.equip || {},
       pos: x.plot === null || x.plot === undefined ? layout.cafe : (() => { const q = plotCenter(x.plot, layout); return { x: q.x, y: q.y, door: [q.x, 180 + 180 * layout.plots[x.plot][1]] }; })() })) };
@@ -1657,7 +1750,7 @@ function startVisit(p) {
   visitEl.querySelector('[data-k=likes]').textContent = `❤️ ${VIEW.likes}`;
   visitEl.classList.remove('hidden'); document.body.classList.add('visiting');
 }
-function endVisit() { VIEW = null; visitEl.classList.add('hidden'); document.body.classList.remove('visiting'); fitCamera(); }
+function endVisit() { VIEW = null; setCityGlobals(S.city); visitEl.classList.add('hidden'); document.body.classList.remove('visiting'); fitCamera(); }
 visitEl.querySelector('[data-k=back]').onclick = endVisit;
 visitEl.querySelector('[data-k=like]').onclick = async () => {
   if (!VIEW) return;
@@ -1665,7 +1758,7 @@ visitEl.querySelector('[data-k=like]').onclick = async () => {
   if (r && r.ok) { VIEW.likes++; visitEl.querySelector('[data-k=likes]').textContent = `❤️ ${VIEW.likes}`; toast(`YOU LIKED ${VIEW.nick.toUpperCase()}'S CITY`); }
   else toast(r && r.error === 'already' ? 'YOU ALREADY LIKED THIS CITY' : 'COULD NOT SEND THE LIKE', true);
 };
-const citySnapshot = () => ({ seed: S.citySeed, name: S.cafes[0].name, look: S.cafes[0].look, equip: { seats: S.cafes[0].equip.seats, decor: S.cafes[0].equip.decor, music: S.cafes[0].equip.music }, parks: S.parks, roasteryPlot: S.roastery ? S.roastery.plot : null, warehousePlot: S.warehouse ? S.warehouse.plot : null, rivalPlots: S.rival ? S.rival.branches.map(b => b.plot) : [],
+const citySnapshot = () => ({ city: S.city, seed: S.citySeed, name: S.cafes[0].name, look: S.cafes[0].look, equip: { seats: S.cafes[0].equip.seats, decor: S.cafes[0].equip.decor, music: S.cafes[0].equip.music }, parks: S.parks, roasteryPlot: S.roastery ? S.roastery.plot : null, warehousePlot: S.warehouse ? S.warehouse.plot : null, rivalPlots: S.rival ? S.rival.branches.map(b => b.plot) : [],
   cafes: S.cafes.map(c => ({ plot: c.plot, name: c.name, look: c.look, equip: { seats: c.equip.seats, decor: c.equip.decor, music: c.equip.music } })) });
 
 // onboarding: name yourself and your chain
@@ -1693,12 +1786,18 @@ function menu() {
     <label class="fld">Coffee chain<input class="inp" data-k="chain" maxlength="24" value="${esc(S.profile ? S.profile.chain : '')}"></label>
     <label class="fld">First café<input class="inp" data-k="cafe" maxlength="16" value="${esc(C().name)}"></label>
     <button class="btn" data-save>Save names</button>
+    <div class="acct"><b>SOUND</b><div class="row" style="margin-top:8px"><span>Lo-fi music</span><button class="toggle ${S.ui.music ? 'on' : ''}" data-snd="music"></button></div>
+      <div class="row" style="margin-top:8px"><span>Sound effects</span><button class="toggle ${S.ui.sfx ? 'on' : ''}" data-snd="sfx"></button></div>
+      <div class="row" style="margin-top:8px"><span>City sounds</span><button class="toggle ${S.ui.ambient ? 'on' : ''}" data-snd="ambient"></button></div></div>
+    <button class="btn ghost" data-cities>Your cities</button>
     <div class="acct"><b>ACCOUNT</b><p>${!online ? 'Offline — progress is saved on this device.' : email ? `Linked to ${esc(email)}. Your progress syncs to every device.` : 'Guest account. Save it with an email and password to play on your iPad too.'}</p>
       ${online && !email ? `<button class="btn ghost" data-link>Save account (email + password)</button>` : ''}
       ${online ? `<button class="btn ghost" data-signin>I already have an account</button>` : ''}</div>
     <button class="btn" data-ok>Resume</button>
     <button class="btn ghost" data-reset>Start over</button>`, m => {
     m.querySelector('[data-ok]').onclick = hideModal;
+    m.querySelectorAll('[data-snd]').forEach(b => b.onclick = () => { const k = b.dataset.snd; S.ui[k] = !S.ui[k]; b.classList.toggle('on', S.ui[k]); Sound.set({ [k]: S.ui[k] }); save(); });
+    m.querySelector('[data-cities]').onclick = cityPicker;
     m.querySelector('[data-save]').onclick = () => {
       const nick = m.querySelector('[data-k=nick]').value.trim(), chain = m.querySelector('[data-k=chain]').value.trim(), cafe = m.querySelector('[data-k=cafe]').value.trim();
       if (nick && chain) S.profile = { nick, chain };
@@ -1793,7 +1892,10 @@ function renderHUD(dt) {
   uiT += dt;
   if (uiT < 0.5) return;
   uiT = 0;
-  put('value', valueEl, 'text', `VALUE ${fmt(companyValue())} KČ${WEATHER ? ` · ${WEATHER_ICON[WEATHER.kind]} ${WEATHER.temp}°C` : ''}`);
+  put('cityname', $('#hud .city h1'), 'text', CITIES[S.city].name.toUpperCase()); $('#hud .city h1').classList.toggle('long', CITIES[S.city].name.length > 6);
+  put('value', valueEl, 'text', `VALUE ${fmt(companyValue())} KČ${WEATHER ? ` · ${WEATHER_ICON[WEATHER.kind]} ${WEATHER.temp}°C` : ''}${SEASON ? ' · ' + SEASON_INFO[SEASON].icon : ''}`);
+  $('#money-pill').classList.toggle('debt', S.money < 0);
+  if (typeof Sound !== 'undefined' && WEATHER) Sound.setWeather(WEATHER.kind);
   ensureDaily();
   goalsBtn.classList.toggle('hidden', S.tut < 5);
   $('#stats-btn').classList.toggle('hidden', S.tut < 5);
@@ -1812,7 +1914,8 @@ let WEATHER = null;   // { kind: 'clear'|'cloud'|'rain'|'snow'|'fog'|'storm', te
 try { WEATHER = JSON.parse(localStorage.getItem('beanies-weather') || 'null'); } catch (e) {}
 async function fetchWeather() {
   try {
-    const res = await fetch('https://api.open-meteo.com/v1/forecast?latitude=49.195&longitude=16.608&current=temperature_2m,weather_code,is_day&timezone=Europe%2FPrague');
+    const ct = CITIES[(typeof S !== 'undefined' && S && S.city) || 'brno'];
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${ct.lat}&longitude=${ct.lon}&current=temperature_2m,weather_code,is_day&timezone=Europe%2FPrague`);
     const j = await res.json(), c = j.current, w = c.weather_code;
     const kind = w >= 95 ? 'storm' : (w >= 71 && w <= 77) || w === 85 || w === 86 ? 'snow' : (w >= 51 && w <= 67) || (w >= 80 && w <= 82) ? 'rain' : w === 45 || w === 48 ? 'fog' : w >= 2 ? 'cloud' : 'clear';
     WEATHER = { kind, temp: Math.round(c.temperature_2m), isDay: !!c.is_day, at: Date.now() };
@@ -1869,11 +1972,13 @@ for (let k = 0; k < 26; k++) peds.push(spawnPed());
 function drawTraffic(dt) {
   // trams (Brno red & cream)
   for (const t of trams) {
+    const before = t.x;
     t.x += t.dir * 55 * dt;
+    const mid = cam.x + cam.w / 2; if ((before - mid) * (t.x - mid) < 0 && TRAM_Y > cam.y && TRAM_Y < cam.y + cam.h) Sound.sfx('tram');
     if (t.x > MAP_W + 300) t.x = -300; if (t.x < -300) t.x = MAP_W + 300;
     const y = TRAM_Y + (t.dir > 0 ? 6 : -6);
     ctx.fillStyle = '#00000044'; rrect(t.x - 58, y - 5, 120, 14, 6); ctx.fill();
-    ctx.fillStyle = '#b8322a'; rrect(t.x - 60, y - 8, 120, 16, 6); ctx.fill();
+    ctx.fillStyle = CITIES[VIEW ? VIEW.city : CITY].tram; rrect(t.x - 60, y - 8, 120, 16, 6); ctx.fill();
     ctx.fillStyle = '#f2e6cf'; ctx.fillRect(t.x - 56, y - 3, 112, 6);
     ctx.fillStyle = '#2b241f'; for (let k = -1; k <= 1; k++) ctx.fillRect(t.x + k * 40 - 1, y - 8, 2, 16);
     ctx.fillStyle = '#ffe2a066'; ctx.beginPath(); const fx = t.x + t.dir * 60; ctx.moveTo(fx, y - 6); ctx.lineTo(fx + t.dir * 50, y - 18); ctx.lineTo(fx + t.dir * 50, y + 18); ctx.lineTo(fx, y + 6); ctx.fill();
@@ -1996,6 +2101,119 @@ function drawRoasteryBuilding(k, L, prog) {
   return { X, Y };
 }
 
+// ---------- seasons & holidays (real calendar) ----------
+function easterDate(y) {   // anonymous Gregorian algorithm
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, month - 1, day);
+}
+const SEASON_INFO = {
+  christmas: { name: 'Christmas', icon: '🎄', hello: 'Christmas market on the square! Punch and gingerbread lattes are on the menu.' },
+  newyear:   { name: 'New Year',  icon: '🎆', hello: 'Happy New Year! Fireworks over the city.' },
+  valentine: { name: "Valentine's", icon: '💝', hello: "Valentine's week: Rose Mocha is on the menu." },
+  easter:    { name: 'Easter',    icon: '🐣', hello: 'Easter! Hazelnut cappuccino and painted eggs in the parks.' },
+  summer:    { name: 'Summer',    icon: '🌞', hello: 'Summer terraces are open: Espresso Tonic and lemonade on the menu.' },
+  autumn:    { name: 'Autumn',    icon: '🍂', hello: 'Autumn is here: Pumpkin Spice Latte season.' },
+  halloween: { name: 'Halloween', icon: '🎃', hello: 'Halloween! Pumpkins everywhere and spooky prices… just kidding.' },
+};
+function currentSeason(now = new Date()) {
+  const m = now.getMonth() + 1, d = now.getDate(), y = now.getFullYear();
+  const ea = easterDate(y), diff = Math.round((new Date(y, m - 1, d) - ea) / 864e5);
+  if (m === 12 && d <= 26) return 'christmas';
+  if ((m === 12 && d >= 27) || (m === 1 && d <= 3)) return 'newyear';
+  if (m === 2 && d >= 10 && d <= 14) return 'valentine';
+  if (diff >= -7 && diff <= 1) return 'easter';
+  if ((m === 10 && d >= 25) || (m === 11 && d <= 2)) return 'halloween';
+  if ((m === 6 && d >= 15) || m === 7 || m === 8) return 'summer';
+  if (m === 9 || m === 10 || (m === 11 && d <= 15)) return 'autumn';
+  return null;
+}
+let SEASON = currentSeason();
+const seasonActive = tag => SEASON === tag || (tag === 'autumn' && SEASON === 'halloween');
+function checkSeason() {
+  SEASON = currentSeason();
+  const key = SEASON ? SEASON + new Date().getFullYear() : null;
+  if (!key || S.ui.seasonSeen === key) return;
+  S.ui.seasonSeen = key;
+  const all = [S.cafes, ...Object.values(S.cityData || {}).map(c => c.cafes)].flat();
+  for (const c of all) for (const [id, d] of Object.entries(DRINKS)) if (d.season && seasonActive(d.season)) {
+    if (!c.menu[id]) c.menu[id] = { on: true, price: d.fair };
+    else c.menu[id].on = true;
+  }
+  const I = SEASON_INFO[SEASON];
+  if (S.tut >= TUT_STEPS.length) toast(`${I.icon} ${I.hello.toUpperCase()}`);
+  save();
+}
+
+// seasonal map decorations + holiday effects
+const fxParts = [];
+function snowRoofs() {            // snowy roofs in winter (drawn under cafés)
+  const m = new Date().getMonth() + 1;
+  if (SEASON === 'christmas' || SEASON === 'newyear' || ([12, 1, 2].includes(m) && WEATHER && (WEATHER.kind === 'snow' || WEATHER.temp <= 0))) {
+    ctx.fillStyle = 'rgba(245,248,255,0.34)';
+    for (let j = 0; j < 5; j++) for (let i = 0; i < 9; i++) { if (PARK_BLOCKS.some(([a, b]) => a === i && b === j) || LANDMARKS.some(l => l.i === i && l.j === j)) continue; rrect(blockX(i) + 4, blockY(j) + 4, B - 8, B - 8, 10); ctx.fill(); }
+  }
+}
+function seasonalDecor(L, cafesPos, parks, dt, now) {
+  const blocksNear = [];
+  for (const p of cafesPos) for (let j = 0; j < 5; j++) for (let i = 0; i < 9; i++) {
+    const x = blockX(i) + B / 2, y = blockY(j) + B / 2;
+    if (Math.hypot(x - p.x, y - p.y) < 400 && !blocksNear.some(b => b[0] === i && b[1] === j)) blocksNear.push([i, j]);
+  }
+  if (SEASON === 'christmas') {
+    const cols = ['#ff5a5a', '#ffd166', '#6ee7a8', '#7fb3ff'];
+    for (const [i, j] of blocksNear) {
+      const x = blockX(i), y = blockY(j);
+      for (let k = 0; k < 8; k++) { const on = Math.sin(now / 300 + k + i * 3 + j) > 0; circle(x + 8 + k * 17.5, y - 3, 2.6, on ? cols[(k + i) % 4] : '#5a4a3a'); }
+    }
+    const sq = LANDMARKS.find(l => l.style === 'square');
+    if (sq) {   // christmas tree + market stalls
+      const cx = blockX(sq.i) + B / 2, cy = blockY(sq.j) + B / 2;
+      ctx.fillStyle = '#2f6b3a'; ctx.beginPath(); ctx.moveTo(cx + 34, cy - 40); ctx.lineTo(cx + 54, cy + 10); ctx.lineTo(cx + 14, cy + 10); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(cx + 34, cy - 56); ctx.lineTo(cx + 50, cy - 18); ctx.lineTo(cx + 18, cy - 18); ctx.fill();
+      circle(cx + 34, cy - 58, 4, '#ffd166');
+      for (let k = 0; k < 6; k++) circle(cx + 22 + (k % 3) * 12, cy - 30 + Math.floor(k / 3) * 24, 2.5, Math.sin(now / 250 + k) > 0 ? '#ff5a5a' : '#ffd166');
+      for (let k = 0; k < 3; k++) { const sx = cx - 60 + k * 30, sy = cy + 44; ctx.fillStyle = '#7a4a2a'; ctx.fillRect(sx, sy, 24, 14); ctx.fillStyle = k % 2 ? '#c0392b' : '#f6ecd9'; ctx.beginPath(); ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 12, sy - 10); ctx.lineTo(sx + 27, sy); ctx.fill(); }
+    }
+  }
+  if (SEASON === 'halloween') for (const p of cafesPos) for (let k = 0; k < 4; k++) {
+    const a = k * 1.6 + 0.4, x = p.x + Math.cos(a) * 92, y = p.y + Math.sin(a) * 92;
+    circle(x, y, 8, '#e67e22'); ctx.fillStyle = '#3f6e35'; ctx.fillRect(x - 1.5, y - 11, 3, 5);
+    if (Math.sin(now / 400 + k) > 0.3) { ctx.fillStyle = '#ffe08a'; ctx.fillRect(x - 3, y - 2, 2, 2); ctx.fillRect(x + 1, y - 2, 2, 2); }
+  }
+  if (SEASON === 'summer') for (const p of cafesPos) for (let k = 0; k < 3; k++) {
+    const x = p.x - 60 + k * 60, y = p.y + 96;
+    circle(x, y, 14, k % 2 ? '#f6ecd9' : '#c0392b'); circle(x, y, 3, '#7a5a3c');
+  }
+  if (SEASON === 'easter') for (const k of parks || []) {
+    const pl = L.plots[k], x = blockX(pl[0]), y = blockY(pl[1]), r = seededRng(k * 31 + 7);
+    for (let e = 0; e < 6; e++) { ctx.fillStyle = ['#ff8fb1', '#ffd166', '#7fb3ff', '#8be0a4'][e % 4]; ctx.beginPath(); ctx.ellipse(x + 20 + r() * (B - 40), y + 20 + r() * (B - 40), 5, 7, 0, 0, Math.PI * 2); ctx.fill(); }
+  }
+  if (SEASON === 'valentine' && Math.random() < dt * 2) { const p = cafesPos[Math.floor(Math.random() * cafesPos.length)]; floatText(p.x + (Math.random() - .5) * 60, p.y - 50, '♥', '#ff6b8a'); }
+  // holiday effects
+  const ev = curEvent(), kind = SEASON === 'newyear' ? 'fireworks' : ev && ev.fx;
+  if (kind === 'fireworks' && Math.random() < dt * 2.5) {
+    const x = cam.x + Math.random() * cam.w, y = cam.y + Math.random() * cam.h * 0.6, col = ['#ff5a5a', '#ffd166', '#6ee7a8', '#7fb3ff', '#ff8fb1'][Math.floor(Math.random() * 5)];
+    for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2, v = 60 + Math.random() * 40; fxParts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 1.6, col, r: 3.2, g: 30 }); }
+    if (typeof Sound !== 'undefined') Sound.sfx('boom');
+  }
+  if (kind === 'balloons' && Math.random() < dt * 3) fxParts.push({ x: cam.x + Math.random() * cam.w, y: cam.y + cam.h + 20, vx: (Math.random() - .5) * 10, vy: -40 - Math.random() * 20, t: 0, life: 12, col: ['#ff5a5a', '#ffd166', '#7fb3ff', '#8be0a4'][Math.floor(Math.random() * 4)], r: 9, g: 0, balloon: true });
+  if (kind === 'lanterns' && Math.random() < dt * 2) fxParts.push({ x: cam.x + Math.random() * cam.w, y: cam.y + cam.h, vx: (Math.random() - .5) * 6, vy: -25, t: 0, life: 14, col: '#ffcf86', r: 5, g: 0, glow: true });
+  if (kind === 'confetti' && Math.random() < dt * 10) fxParts.push({ x: cam.x + Math.random() * cam.w, y: cam.y - 10, vx: (Math.random() - .5) * 30, vy: 40 + Math.random() * 30, t: 0, life: 8, col: ['#ff5a5a', '#ffd166', '#7fb3ff', '#8be0a4', '#ff8fb1'][Math.floor(Math.random() * 5)], r: 3, g: 0, conf: true });
+  if (SEASON === 'autumn' && Math.random() < dt * 4) fxParts.push({ x: cam.x + Math.random() * cam.w, y: cam.y - 10, vx: 10 + Math.random() * 15, vy: 25 + Math.random() * 15, t: 0, life: 14, col: ['#d9822b', '#c0392b', '#e0a43a'][Math.floor(Math.random() * 3)], r: 4, g: 0, leaf: true });
+  for (let k = fxParts.length - 1; k >= 0; k--) {
+    const p = fxParts[k]; p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt;
+    if (p.t > p.life || fxParts.length > 400) { fxParts.splice(k, 1); continue; }
+    ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+    if (p.balloon) { circle(p.x, p.y, p.r, p.col); ctx.strokeStyle = '#ffffff66'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(p.x, p.y + p.r); ctx.lineTo(p.x, p.y + p.r + 14); ctx.stroke(); }
+    else if (p.glow) { ctx.globalAlpha *= 0.5; circle(p.x, p.y, p.r * 3, p.col); ctx.globalAlpha *= 2; circle(p.x, p.y, p.r, '#fff3c4'); }
+    else if (p.conf || p.leaf) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.t * 3); ctx.fillStyle = p.col; if (p.leaf) { ctx.beginPath(); ctx.ellipse(0, 0, p.r * 1.6, p.r, 0, 0, Math.PI * 2); ctx.fill(); } else ctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r); ctx.restore(); }
+    else circle(p.x, p.y, p.r, p.col);
+  }
+  ctx.globalAlpha = 1;
+}
+
 function renderMap(dt, lag) {
   if (ptrs.size === 0 && (Math.abs(vel.x) > 0.05 || Math.abs(vel.y) > 0.05)) {
     cam.x -= vel.x * dt * 60; cam.y -= vel.y * dt * 60; clampCam();
@@ -2012,6 +2230,7 @@ function renderMap(dt, lag) {
   const img = V ? V.static : staticMap;
   if (img) ctx.drawImage(img, -200, -200, MAP_W + 400, MAP_H + 400);
 
+  snowRoofs();
   for (const k of parks || []) drawPark(k, L);
 
   // supply lines from roastery / warehouse to the cafés they serve
@@ -2105,6 +2324,8 @@ function renderMap(dt, lag) {
     ctx.globalAlpha = 1;
   }
 
+  seasonalDecor(L, V ? V.cafes.map(c => c.pos) : S.cafes.map(cafePos), parks, dt, now);
+
   // daylight: warm wash by day, deep blue by night
   const day = daylight();
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -2120,7 +2341,7 @@ function frame(now) {
   const dt = Math.min(0.25, (now - last) / 1000); last = now;
   if (S.speed > 0) { acc += dt * S.speed; while (acc >= 0.1) { tick(0.1); acc -= 0.1; } }
   renderMap(dt, S.speed ? acc : 0); renderHUD(dt); renderCoach(); renderReceipts();
-  histT += dt; if (histT > 60) { histT = 0; histLong(); histPrune(); }
+  histT += dt; if (histT > 60) { histT = 0; histLong(); histPrune(); checkSeason(); }
   if (Date.now() - lastPush > 30000) syncNow();
   panelT += dt; if (panelUpdate && panelT > 0.3) { panelT = 0; panelUpdate(); }
   saveT += dt; if (saveT > 5) { saveT = 0; save(); }
@@ -2144,10 +2365,13 @@ if (!S.hist.long.length) histLong();
 const r0 = catchUp((Date.now() - (S.lastActive || Date.now())) / 1000);
 if (r0 && r0.secs >= 60) welcomeBack(r0);
 if (!S.profile) onboarding();
+checkSeason();
+Sound.set({ music: S.ui.music, sfx: S.ui.sfx, ambient: S.ui.ambient });
 save();
 requestAnimationFrame(frame);
 cloudBoot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__beanies = { get S() { return S; }, tick, rawDemand, serviceCap, salesRate, catchUp, startVisit, endVisit, setWeather: w => { WEATHER = w; },
+  switchCity: id => switchCity(id), cityPicker, checkSeason, setSeason: x => { SEASON = x; }, get SEASON() { return SEASON; }, setEvent: id => { S.event = { id, end: S.t + 60 }; fx.event(EVENTS.find(e => e.id === id)); },
   plotScreen: k => { const c = plotCenter(k); const q = toScreen(c.x, c.y); return [q.x, q.y]; }, cafeScreen: i => { const c = cafePos(S.cafes[i]); const q = toScreen(c.x, c.y); return [q.x, q.y]; } };
 })();

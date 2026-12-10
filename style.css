@@ -252,3 +252,9 @@ body.visiting #hud,body.visiting #dock,body.visiting #event{display:none}
 .cafesw{display:flex;align-items:center;justify-content:space-between;margin:0 22px 8px;background:#2b241f0d;border-radius:10px;padding:4px}
 .cafesw button{border:0;background:var(--ink);color:var(--cream);width:40px;height:34px;border-radius:8px;font-size:20px;cursor:pointer}
 .cafesw span{font-size:11px;letter-spacing:.18em;color:#6b6157}
+#money-pill.debt #money{color:#ff8a6a}
+#hud .city h1{cursor:pointer}
+#toast{pointer-events:none}
+.pill #money{white-space:nowrap}
+.city h1.long{letter-spacing:.16em;font-size:24px}
+@media (max-width:900px){.city h1.long{font-size:19px}}
