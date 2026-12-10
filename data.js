@@ -112,6 +112,7 @@ const GOALS = [
   { text: 'Roast something new',              reward: 3000,  p: s => +(!!s.roastery && JSON.stringify(s.roastery.blend) !== '{"parts":{"house":100},"roast":4}') },
   { text: 'Reach 80% reputation in a café',   reward: 5000,  p: s => Math.max(...s.cafes.map(c => c.rep)) / 1.17 / 0.8 },
   { text: 'Run 3 cafés',                      reward: 15000, p: s => s.cafes.length / 3 },
+  { text: 'Make Big Coffee close a branch',   reward: 20000, p: s => +!!(s.rival && s.rival.closed > 0) },
   { text: 'Build the cupping lab',            reward: 6000,  p: s => +(!!s.roastery && s.roastery.equip.lab > 0) },
   { text: 'Roast a blend of 2+ origins',      reward: 6000,  p: s => s.roastery ? Object.values(s.roastery.blend.parts).filter(v => v > 0).length / 2 : 0 },
   { text: 'Sell 3 000 cups',                  reward: 10000, p: s => s.stats.cups / 3000 },

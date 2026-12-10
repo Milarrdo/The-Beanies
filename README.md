@@ -11,5 +11,6 @@ Plays as a web app (PWA) on iPhone and iPad: open the page in Safari → Share �
 4. ✅ Accounts (guest + email/password), cloud save, friends leaderboard, stats & receipts
 5. ✅ v4 — unique generated city per player, Brno landmarks, trams/cars/people, real Brno weather, day & night, parks with location bonus, café look, visit friends' cities + likes
 6. ✅ v5 — café network (up to 5, each with own menu/staff/look), warehouse with bulk orders & auto van, 6 customer types by district (students, tourists, office, families, teens, The Homies)
-7. Big Coffee rival, new cities
-8. Polish — sound, music, more animation
+7. ✅ v6 — Big Coffee 🐙 rival opens branches near your cafés; beat it with quality & reputation or a neighbours' petition
+8. New cities, sound & music
+9. Polish — sound, music, more animation

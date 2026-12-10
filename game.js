@@ -127,7 +127,7 @@ function newState() {
     v: 5, money: 1500, t: 0, speed: 1, feat: [], coach: [], tut: 0,
     citySeed: 1 + Math.floor(Math.random() * 1e9), parks: [],
     cafes: [newCafe('SGØK', null)],
-    roastery: null, warehouse: null,
+    roastery: null, warehouse: null, rival: null,
     goal: 0, daily: null, event: null, nextEvent: 240,
     stats: { cups: 0, earned: 0, invested: 0, milk: 0, sacks: 0, batches: 0, orders: 0, paidOrders: 0, deliveries: 0, equipBought: 0, homies: 0, sold: {} },
     profile: null, hist: { m: {}, long: [] }, ui: { receipts: true }, pendingFriend: null,
@@ -136,7 +136,7 @@ function newState() {
 }
 function fillDefaults() {
   const d = newState();
-  for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks', 'warehouse']) if (S[k] === undefined) S[k] = d[k];
+  for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks', 'warehouse', 'rival']) if (S[k] === undefined) S[k] = d[k];
   if (S.citySeed === undefined) S.citySeed = 0;   // older saves keep the original layout
   for (const c of S.cafes) { if (!c.look) c.look = d.cafes[0].look; if (!c.supply) c.supply = { src: 'automat', auto: true, order: null }; }
   if (S.stats.homies === undefined) S.stats.homies = 0;
@@ -177,7 +177,7 @@ function cafePos(c) {
   const p = plotCenter(c.plot); return { x: p.x, y: p.y, door: [p.x, 180 + 180 * PLOTS[c.plot][1]] };
 }
 const plotDoor = k => [90 + 180 * PLOTS[k][0], 180 + 180 * PLOTS[k][1]];
-const plotUsed = k => S.parks.includes(k) || (S.roastery && S.roastery.plot === k) || (S.warehouse && S.warehouse.plot === k) || S.cafes.some(c => c.plot === k);
+const plotUsed = k => (S.rival && S.rival.branches.some(b => b.plot === k)) || S.parks.includes(k) || (S.roastery && S.roastery.plot === k) || (S.warehouse && S.warehouse.plot === k) || S.cafes.some(c => c.plot === k);
 const routeCache = {};
 function routeKey(a, b) { return a.join(',') + '>' + b.join(','); }
 function routeBetween(a, b) {        // automatic street route between two doors
@@ -342,7 +342,7 @@ function rawDemand(c = C()) {
   const teens = (rates.teens || 0) / total;
   const seatsF = SEATS_F[c.equip.seats] * (1 - 0.3 * teens);   // teens hog seats for hours
   const ev = curEvent();
-  return BASE_DEMAND * seatsF * variety * total * (0.55 + 0.15 * serveQ(c)) * c.rep * (1 + 0.05 * c.equip.music) * (ev ? ev.demand : 1) * (1 + LOC(c).demand) * weatherDemand();
+  return BASE_DEMAND * seatsF * variety * total * (0.55 + 0.15 * serveQ(c)) * c.rep * (1 + 0.05 * c.equip.music) * (ev ? ev.demand : 1) * (1 + LOC(c).demand) * weatherDemand() * (1 - rivalPull(c).total);
 }
 const salesRate = (c = C()) => Math.min(rawDemand(c), serviceCap(c));
 function pickSale(c = C()) {
@@ -415,6 +415,65 @@ function tickWarehouse(dt) {
   tickVan(w.van, plotDoor(w.plot), WH_VAN_SPEED, WH_VAN_CAP, () => neediest('warehouse'),
     () => Math.floor(w.stock), amt => { w.stock -= amt; return w.q; }, dt);
 }
+// ---------- Big Coffee: the rival chain ----------
+const RIVAL_Q = 2.5, RIVAL_REP = 77, RIVAL_RANGE = 650, MAX_BRANCHES = 3;
+const rivalBranchAt = k => S.rival && S.rival.branches.find(b => b.plot === k);
+function rivalPull(c = C()) {        // share of customers Big Coffee takes from café c (mild: never more than 40%)
+  if (!S.rival) return { total: 0, list: [] };
+  const p = cafePos(c), list = [];
+  let total = 0;
+  for (const b of S.rival.branches) {
+    const q = plotCenter(b.plot), d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d > RIVAL_RANGE) continue;
+    const adv = Math.max(0.15, Math.min(1.6, 1 + (RIVAL_Q - serveQ(c)) * 0.35 + (RIVAL_REP - repPct(c)) / 100));
+    const pull = 0.22 * (1 - d / RIVAL_RANGE) * adv * (b.health / 100);
+    total += pull; list.push([b, pull]);
+  }
+  return { total: Math.min(0.4, total), list };
+}
+function nearestCafe(k) {
+  const q = plotCenter(k); let best = null, bd = 1e9;
+  S.cafes.forEach((c, i) => { const p = cafePos(c), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = i; } });
+  return [best, bd];
+}
+function tickRival(dt) {
+  if (!S.rival) {
+    if (S.cafes.length < 2) return;
+    S.rival = { branches: [], next: S.t + 300, petition: null, petitionReady: 0, closed: 0 };
+    if (!silent) toast('🐙 BIG COFFEE HAS NOTICED YOUR CHAIN. THEY ARE LOOKING FOR LOCATIONS IN BRNO…', true);
+  }
+  const R_ = S.rival;
+  if (S.t >= R_.next && R_.branches.length < MAX_BRANCHES) {
+    const free = PLOTS.map((_, k) => k).filter(k => !plotUsed(k));
+    if (free.length >= 2) {
+      free.sort((a, b) => nearestCafe(a)[1] - nearestCafe(b)[1]);
+      const k = free[0]; R_.branches.push({ plot: k, health: 100 });
+      if (!silent) { toast(`🐙 BIG COFFEE OPENED A BRANCH NEAR ${S.cafes[nearestCafe(k)[0]].name.toUpperCase()}`, true); if (!S.coach.some(x => x.f === 'rival') && !(S.seen || {}).rival) { S.coach.push({ f: 'rival', i: 0 }); S.seen = { ...(S.seen || {}), rival: 1 }; } }
+    }
+    R_.next = S.t + 600 + Math.random() * 300;
+  }
+  for (const b of [...R_.branches]) {
+    const [ci, d] = nearestCafe(b.plot), c = S.cafes[ci];
+    const better = serveQ(c) - RIVAL_Q, repF = repPct(c) / 100;
+    if (d < RIVAL_RANGE + 100 && better > 0 && repF > 0.7) b.health -= dt * 0.045 * better * repF;
+    else b.health = Math.min(100, b.health + dt * 0.01);
+    if (b.health <= 0) closeBranch(b, `🐙 BIG COFFEE CLOSED ITS BRANCH · CUSTOMERS PREFER ${c.name.toUpperCase()}!`);
+  }
+  const pt = R_.petition;
+  if (pt && S.t >= pt.end) {
+    const b = rivalBranchAt(pt.plot); R_.petition = null; R_.petitionReady = S.t + 600;
+    if (b) {
+      const [ci] = nearestCafe(b.plot);
+      if (repPct(S.cafes[ci]) >= 85) closeBranch(b, '📜 THE PETITION WORKED · THE CITY CLOSED THE BIG COFFEE BRANCH!');
+      else if (!silent) toast('📜 THE PETITION FAILED · YOUR NEARBY CAFÉ NEEDS 85% REPUTATION', true);
+    }
+  }
+}
+function closeBranch(b, msg) {
+  const R_ = S.rival; R_.branches = R_.branches.filter(x => x !== b); R_.closed++;
+  R_.next = Math.max(R_.next, S.t + 900);
+  if (!silent) toast(msg);
+}
 function tickCafe(dt) {
   const c = C(), ev = curEvent(), sup = c.supply;
   if (SUPPLIERS.some(s => s.id === sup.src) && sup.auto && !sup.order && c.shelf < shelfCap(c) * 0.4) {
@@ -466,6 +525,7 @@ function tick(dt) {
   } else if (S.event && S.t >= S.event.end) S.event = null;
   tickRoastery(dt);
   tickWarehouse(dt);
+  tickRival(dt);
   const keep = CC;
   for (let i = 0; i < S.cafes.length; i++) { CC = i; tickCafe(dt); }
   CC = keep;
@@ -735,6 +795,7 @@ function mapTap(sx, sy) {
     if (p.x > blockX(i) - 10 && p.x < blockX(i) + B + 10 && p.y > blockY(j) - 30 && p.y < blockY(j) + B + 10) {
       if (R() && R().plot === k) return openPanel('roastery');
       if (S.warehouse && S.warehouse.plot === k) return openPanel('warehouse');
+      if (rivalBranchAt(k)) return openPanel('rival', 'rival', false, k);
       return openPanel('plot', 'plot', false, k);
     }
   }
@@ -881,7 +942,9 @@ function bindCafeInfo() {
     setK('segs', Object.entries(rates).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div style="padding:4px 0"><div class="row"><span>${SEGMENTS[k].icon} ${SEGMENTS[k].name}</span><span>${Math.round(v / tot * 100)}%</span></div><div class="bar" style="height:5px;margin-top:3px"><i style="width:${v / tot * 100}%"></i></div><small style="font-size:10.5px;color:#6b6157">${SEGMENTS[k].desc}</small></div>`).join(''));
     const loc = LOC();
     setK('locTot', `+${Math.round(loc.demand * 100)}% customers`);
-    setK('loc', loc.out.length ? loc.out.map(([a, b]) => `<div class="row" style="padding:3px 0"><span>${a}</span><span>${b}</span></div>`).join('') : '<div class="hint">Nothing special nearby. Build a park on a free plot close to the café.</div>');
+    const rp = rivalPull();
+    const locOut = rp.total > 0 ? [...loc.out, [`🐙 Big Coffee nearby`, `<span style="color:#c96a4a">−${Math.round(rp.total * 100)}%</span>`]] : loc.out;
+    setK('loc', locOut.length ? locOut.map(([a, b]) => `<div class="row" style="padding:3px 0"><span>${a}</span><span>${b}</span></div>`).join('') : '<div class="hint">Nothing special nearby. Build a park on a free plot close to the café.</div>');
     if (WEATHER) {
       setK('wx', `${WEATHER_ICON[WEATHER.kind]} ${WEATHER.temp}°C`);
       setK('wxHint', { rain: 'Rain: hot drinks sell better, cold drinks worse.', storm: 'Storm: fewer people out, hot drinks win.', snow: 'Snow: hot chocolate weather.', fog: 'Foggy and quiet.', cloud: 'Grey sky, normal day.', clear: 'Clear sky: a few more people out.' }[WEATHER.kind] + (WEATHER.temp >= 25 ? ' Hot — cold drinks fly.' : WEATHER.temp <= 5 ? ' Cold — hot drinks are popular.' : ''));
@@ -1056,6 +1119,42 @@ BUILD.plot = {
     return () => {
       const dis = (key, p) => { const b = q(key); if (b) b.disabled = S.money < p; };
       dis('buyPlot', ROASTERY_PRICE); dis('buyPark', PARK_PRICE); dis('buyWh', WAREHOUSE_PRICE); dis('buyCafe', CAFE_PRICES[S.cafes.length] || 1e12);
+    };
+  },
+};
+
+// --- Big Coffee branch ---
+const octoIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#1f2b26"/><text x="26" y="34" font-size="24" text-anchor="middle">🐙</text></svg>`;
+BUILD.rival = {
+  html: () => {
+    const b = rivalBranchAt(panelArg); if (!b) return head(octoIcon, 'BIG COFFEE', 'GONE') + '<div class="sec"><div class="hint">This branch is closed.</div></div>';
+    const [ci] = nearestCafe(b.plot), c = S.cafes[ci], R_ = S.rival;
+    return head(octoIcon, 'BIG COFFEE', 'BRANCH · "COFFEE FOR EVERYONE"') + `
+      <div class="sec"><div class="hint" style="color:#2b241f;font-size:14px">A chain branch: ${RIVAL_Q}★ coffee, ${RIVAL_REP}% reputation, huge ads. It takes customers from <b>${esc(c.name)}</b>.</div></div>
+      <div class="sec"><div class="lbl"><span>Customer loyalty to Big Coffee</span><span data-k="hp"></span></div><div class="bar r"><i data-k="hpBar"></i></div>
+        <div class="hint" data-k="hpHint"></div></div>
+      <div class="sec"><div class="lbl"><span>Petition of the neighbours</span><span data-k="petSt"></span></div>
+        <div class="hint">With ${esc(c.name)} at 85% reputation or more, the neighbours can ask the city to close this branch. It takes 3 minutes.</div>
+        <button class="btn" style="width:100%;margin-top:10px;padding:14px" data-k="petition">Start a petition</button></div>
+      <div class="sec"><div class="hint">How to beat them: serve better coffee than ${RIVAL_Q}★ and keep reputation high. Customers will slowly leave Big Coffee until the branch closes. Closed so far: ${R_.closed}.</div></div>`;
+  },
+  bind() {
+    const k = panelArg, pb = panel.querySelector('[data-k=petition]');
+    if (pb) pb.onclick = () => {
+      const R_ = S.rival, b = rivalBranchAt(k); if (!b) return;
+      if (R_.petition) { toast('A PETITION IS ALREADY RUNNING', true); return; }
+      if (S.t < R_.petitionReady) { toast('THE NEIGHBOURS NEED A BREAK BEFORE THE NEXT PETITION', true); return; }
+      R_.petition = { plot: k, end: S.t + 180 }; toast('📜 PETITION STARTED · KEEP YOUR REPUTATION UP FOR 3 MINUTES'); save(); panelUpdate();
+    };
+    return () => {
+      const b = rivalBranchAt(k); if (!b) return;
+      const [ci] = nearestCafe(b.plot), c = S.cafes[ci], R_ = S.rival;
+      setK('hp', Math.ceil(b.health) + '%'); barK('hpBar', b.health / 100);
+      const better = serveQ(c) - RIVAL_Q;
+      setK('hpHint', better > 0 && repPct(c) > 70 ? `<span style="color:#4c8a3f">Customers are leaving them — ${esc(c.name)} serves ${serveQ(c).toFixed(1)}★ at ${repPct(c)}%.</span>` : `They are holding on. ${esc(c.name)} needs more than ${RIVAL_Q}★ and over 70% reputation.`);
+      const pt = R_.petition;
+      setK('petSt', pt ? (pt.plot === k ? `${fmtDur((pt.end - S.t) / Math.max(1, S.speed))} left` : 'running elsewhere') : S.t < R_.petitionReady ? `ready in ${fmtDur(R_.petitionReady - S.t)}` : repPct(c) >= 85 ? 'ready' : `needs 85% (now ${repPct(c)}%)`);
+      if (pb) pb.disabled = !!pt || S.t < R_.petitionReady || repPct(c) < 85;
     };
   },
 };
@@ -1329,6 +1428,10 @@ const FEATURE_COACH = {
     { target: 'plot', text: 'Warehouse unlocked. It buys coffee in bulk and a van keeps your cafés stocked. Tap a free plot.', done: () => panelKind === 'plot' },
     { target: '[data-k="buyWh"]', text: 'Build it here, then choose which cafés it supplies.', ok: true, need: 'plot' },
   ],
+  rival: [
+    { target: 'rivalPlot', text: 'Big Coffee opened a branch near you. Tap it to see what it does.', done: () => panelKind === 'rival' },
+    { target: '[data-k="hpBar"]', text: 'Beat them with better coffee and reputation — their customers will leave. At 85% reputation you can also start a petition.', ok: true, need: 'rival' },
+  ],
   roasteryBuilt: [
     { target: 'roastery', text: 'Your roastery! Tap it.', done: () => panelKind === 'roastery' },
     { target: '[data-k="useOwn"]', text: 'Supply SGØK with your own roast. Your van will deliver it.', ok: true, need: 'roastery' },
@@ -1350,6 +1453,7 @@ function targetRect(t) {
   if (t === 'cafe') { const c0 = cafePos(S.cafes[0]); return around(c0.x, c0.y, 62, true); }
   if (t === 'roastery') { if (!R()) return null; const c = plotCenter(R().plot); return around(c.x, c.y, 85); }
   if (t === 'plot') { const k0 = PLOTS.findIndex((_, i) => !plotUsed(i)); const c = plotCenter(k0); return around(c.x, c.y, 60, true); }
+  if (t === 'rivalPlot') { if (!S.rival || !S.rival.branches.length) return null; const c = plotCenter(S.rival.branches[S.rival.branches.length - 1].plot); return around(c.x, c.y, 70); }
   if (t === 'courier') { const c0 = cafePos(S.cafes[0]), o = S.cafes[0].supply.order; if (!o) return around(c0.door[0], c0.door[1], 50, true); const v = pointOn(courierRoute(c0.door), o.pos); return around(v.x, v.y, 36, true); }
   const n = document.querySelector(t);
   if (!n || n.offsetParent === null) return null;
@@ -1369,9 +1473,9 @@ function renderCoach() {
   if (step.done && step.done()) { advanceStep(); step = currentStep(); if (!step) { coachEl.classList.add('hidden'); return; } }
   let target = step.target, text = step.text, ok = !!step.ok;
   if (step.need && panelKind !== step.need) {
-    target = step.need === 'goals' ? '#goals-btn' : step.need;
+    target = step.need === 'goals' ? '#goals-btn' : step.need === 'rival' ? 'rivalPlot' : step.need;
     text = `Tap the ${step.need === 'cafe' ? 'café' : step.need} to continue.`; ok = false;
-  } else if (!step.need && panelKind && ['cafe', 'roastery', 'plot', 'courier'].includes(target) && (VW < 900 || VH > VW)) {
+  } else if (!step.need && panelKind && ['cafe', 'roastery', 'plot', 'courier', 'rivalPlot'].includes(target) && (VW < 900 || VH > VW)) {
     target = '.p-close'; text = 'Close this panel first.'; ok = false;
   }
   const r = targetRect(target);
@@ -1542,7 +1646,7 @@ function startVisit(p) {
   if (!c) { toast(`${(p.nickname || 'THIS PLAYER').toUpperCase()} HASN'T OPENED THEIR CITY YET`, true); return; }
   const layout = genLayout(c.seed || 0);
   VIEW = { id: p.id, nick: p.nickname, chain: p.chain, likes: p.likes || 0, layout, static: staticCache[layout.seed] || null,
-    parks: c.parks || [], roasteryPlot: c.roasteryPlot ?? null, warehousePlot: c.warehousePlot ?? null, name: c.name || p.chain,
+    parks: c.parks || [], roasteryPlot: c.roasteryPlot ?? null, warehousePlot: c.warehousePlot ?? null, rivalPlots: c.rivalPlots || [], name: c.name || p.chain,
     cafes: (c.cafes || [{ plot: null, name: c.name, look: c.look, equip: c.equip }]).map(x => ({ name: x.name || p.chain, look: x.look || { color: 'red', shape: 'round', awning: false }, equip: x.equip || {},
       pos: x.plot === null || x.plot === undefined ? layout.cafe : (() => { const q = plotCenter(x.plot, layout); return { x: q.x, y: q.y, door: [q.x, 180 + 180 * layout.plots[x.plot][1]] }; })() })) };
   if (!VIEW.static) buildStaticMap(layout, img => { if (VIEW && VIEW.layout.seed === layout.seed) VIEW.static = img; });
@@ -1561,7 +1665,7 @@ visitEl.querySelector('[data-k=like]').onclick = async () => {
   if (r && r.ok) { VIEW.likes++; visitEl.querySelector('[data-k=likes]').textContent = `❤️ ${VIEW.likes}`; toast(`YOU LIKED ${VIEW.nick.toUpperCase()}'S CITY`); }
   else toast(r && r.error === 'already' ? 'YOU ALREADY LIKED THIS CITY' : 'COULD NOT SEND THE LIKE', true);
 };
-const citySnapshot = () => ({ seed: S.citySeed, name: S.cafes[0].name, look: S.cafes[0].look, equip: { seats: S.cafes[0].equip.seats, decor: S.cafes[0].equip.decor, music: S.cafes[0].equip.music }, parks: S.parks, roasteryPlot: S.roastery ? S.roastery.plot : null, warehousePlot: S.warehouse ? S.warehouse.plot : null,
+const citySnapshot = () => ({ seed: S.citySeed, name: S.cafes[0].name, look: S.cafes[0].look, equip: { seats: S.cafes[0].equip.seats, decor: S.cafes[0].equip.decor, music: S.cafes[0].equip.music }, parks: S.parks, roasteryPlot: S.roastery ? S.roastery.plot : null, warehousePlot: S.warehouse ? S.warehouse.plot : null, rivalPlots: S.rival ? S.rival.branches.map(b => b.plot) : [],
   cafes: S.cafes.map(c => ({ plot: c.plot, name: c.name, look: c.look, equip: { seats: c.equip.seats, decor: c.equip.decor, music: c.equip.music } })) });
 
 // onboarding: name yourself and your chain
@@ -1844,6 +1948,19 @@ function drawCafe(C, look, equip, name, now, shelfF, empty) {
   const nm = (name || '').toUpperCase(); ctx.font = `600 ${nm.length > 6 ? 13 : 19}px "Avenir Next", Futura, sans-serif`;
   ctx.fillText(nm.slice(0, 10), C.x, C.y + 7);
 }
+function drawRival(b, L, now) {
+  const p = L.plots[b.plot], x = blockX(p[0]), y = blockY(p[1]), cx = x + B / 2, cy = y + B / 2;
+  ctx.fillStyle = '#3a322b'; rrect(x - 6, y - 6, B + 12, B + 12, 16); ctx.fill();
+  ctx.fillStyle = '#1f2b26'; rrect(x + 6, y + 6, B - 12, B - 12, 10); ctx.fill();
+  ctx.fillStyle = '#2b3d34'; rrect(x + 16, y + 16, B - 32, B - 32, 6); ctx.fill();
+  const glow = 0.5 + 0.2 * Math.sin(now / 500);
+  ctx.globalAlpha = 0.25 * glow; circle(cx, cy, 90, '#3fbf7f'); ctx.globalAlpha = 1;
+  circle(cx, cy - 6, 26, '#2f8f5f'); circle(cx, cy - 6, 21, '#1f2b26');
+  ctx.font = '24px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('🐙', cx, cy + 2);
+  ctx.fillStyle = '#3fbf7f'; ctx.font = '600 12px "Avenir Next", sans-serif'; ctx.fillText('BIG COFFEE', cx, cy + 40);
+  if (b.health < 100) { ctx.fillStyle = '#00000088'; rrect(x + 20, y + B - 16, B - 40, 6, 3); ctx.fill(); ctx.fillStyle = '#c96a4a'; rrect(x + 20, y + B - 16, (B - 40) * b.health / 100, 6, 3); ctx.fill(); }
+  if (S.rival && S.rival.petition && S.rival.petition.plot === b.plot) { ctx.font = '22px sans-serif'; ctx.fillText('📜', x + B - 14, y + 18); }
+}
 function drawWarehouse(k, L, fill) {
   const p = L.plots[k], x = blockX(p[0]), y = blockY(p[1]), cx = x + B / 2;
   ctx.fillStyle = '#3a322b'; rrect(x - 6, y - 6, B + 12, B + 12, 16); ctx.fill();
@@ -1920,6 +2037,7 @@ function renderMap(dt, lag) {
       if (S.speed > 0 && roasting && Math.random() < dt * 3) puff(X + (Math.random() - .5) * 16, Y - 62, '#c8b08c', 5 + Math.random() * 5);
     }
   }
+  for (const b of (V ? (V.rivalPlots || []).map(p => ({ plot: p, health: 100 })) : (S.rival ? S.rival.branches : []))) drawRival(b, L, now);
   const whPlot = V ? V.warehousePlot : (w ? w.plot : null);
   if (whPlot !== null && whPlot !== undefined) drawWarehouse(whPlot, L, w ? w.stock / WH_CAP : 0.5);
 
