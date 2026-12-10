@@ -1238,8 +1238,8 @@ function menu() {
     <label class="fld">Coffee chain<input class="inp" data-k="chain" maxlength="24" value="${esc(S.profile ? S.profile.chain : '')}"></label>
     <label class="fld">First café<input class="inp" data-k="cafe" maxlength="16" value="${esc(S.cafe.name)}"></label>
     <button class="btn" data-save>Save names</button>
-    <div class="acct"><b>ACCOUNT</b><p>${!online ? 'Offline — progress is saved on this device.' : email ? `Linked to ${esc(email)}. Your progress syncs to every device.` : 'Guest account. Add your email to play on your iPad too.'}</p>
-      ${online && !email ? `<button class="btn ghost" data-link>Add email (keep this progress)</button>` : ''}
+    <div class="acct"><b>ACCOUNT</b><p>${!online ? 'Offline — progress is saved on this device.' : email ? `Linked to ${esc(email)}. Your progress syncs to every device.` : 'Guest account. Save it with an email and password to play on your iPad too.'}</p>
+      ${online && !email ? `<button class="btn ghost" data-link>Save account (email + password)</button>` : ''}
       ${online ? `<button class="btn ghost" data-signin>I already have an account</button>` : ''}</div>
     <button class="btn" data-ok>Resume</button>
     <button class="btn ghost" data-reset>Start over</button>`, m => {
@@ -1260,27 +1260,24 @@ function menu() {
   });
 }
 function emailFlow(mode) {
-  showModal(`<h2>${mode === 'link' ? 'ADD EMAIL' : 'SIGN IN'}</h2>
-    <p>${mode === 'link' ? 'We send you a 6-digit code. Your current progress stays and syncs.' : 'Enter the email you linked on your other device. We send you a 6-digit code.'}</p>
+  showModal(`<h2>${mode === 'link' ? 'SAVE YOUR ACCOUNT' : 'SIGN IN'}</h2>
+    <p>${mode === 'link' ? 'Pick an email and password. Your current progress stays and syncs to your other devices.' : 'Use the email and password you saved on your other device. This device will load that game.'}</p>
     <label class="fld">Email<input class="inp" data-k="email" type="email" autocomplete="email" inputmode="email"></label>
-    <button class="btn" data-send>Send code</button>
-    <label class="fld hidden" data-k="codeBox">Code from the email<input class="inp" data-k="code" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></label>
-    <button class="btn hidden" data-verify>Confirm</button>
+    <label class="fld">Password<input class="inp" data-k="pw" type="password" autocomplete="${mode === 'link' ? 'new-password' : 'current-password'}" minlength="6"></label>
+    <button class="btn" data-go>${mode === 'link' ? 'Save account' : 'Sign in'}</button>
     <button class="btn ghost" data-cancel>Cancel</button>`, m => {
-    const email = () => m.querySelector('[data-k=email]').value.trim();
     m.querySelector('[data-cancel]').onclick = hideModal;
-    m.querySelector('[data-send]').onclick = async () => {
-      if (!email()) return;
-      const err = mode === 'link' ? await Cloud.linkEmail(email()) : await Cloud.sendCode(email());
-      if (err) { toast(mode === 'signin' && /not found|signups/i.test(err) ? 'NO ACCOUNT WITH THIS EMAIL YET' : 'COULD NOT SEND THE CODE · ' + err.toUpperCase().slice(0, 60), true); return; }
-      toast('CODE SENT · CHECK YOUR EMAIL');
-      m.querySelector('[data-k=codeBox]').classList.remove('hidden'); m.querySelector('[data-verify]').classList.remove('hidden');
-    };
-    m.querySelector('[data-verify]').onclick = async () => {
-      const code = m.querySelector('[data-k=code]').value.trim(); if (!code) return;
-      const err = mode === 'link' ? await Cloud.verifyLink(email(), code) : await Cloud.verifyCode(email(), code);
-      if (err) { toast('WRONG OR EXPIRED CODE', true); return; }
-      if (mode === 'link') { toast('EMAIL ADDED · PROGRESS SYNCS NOW'); hideModal(); syncNow(); return; }
+    m.querySelector('[data-go]').onclick = async () => {
+      const email = m.querySelector('[data-k=email]').value.trim(), pw = m.querySelector('[data-k=pw]').value;
+      if (!email || pw.length < 6) { toast('ENTER AN EMAIL AND A PASSWORD OF AT LEAST 6 CHARACTERS', true); return; }
+      if (mode === 'link') {
+        const r = await Cloud.linkEmail(email, pw);
+        if (r.error) { toast(/registered|exists/i.test(r.error) ? 'THIS EMAIL ALREADY HAS AN ACCOUNT · USE SIGN IN' : 'COULD NOT SAVE · ' + r.error.toUpperCase().slice(0, 60), true); return; }
+        toast(r.confirmNeeded ? 'ALMOST DONE · CONFIRM THE LINK WE EMAILED YOU' : 'ACCOUNT SAVED · PROGRESS SYNCS NOW');
+        hideModal(); syncNow(); return;
+      }
+      const err = await Cloud.signIn(email, pw);
+      if (err) { toast('WRONG EMAIL OR PASSWORD', true); return; }
       const cloud = await Cloud.pullSave();
       if (cloud) { S = cloud; localStorage.setItem(SAVE_KEY, JSON.stringify(S)); toast('SIGNED IN · LOADING YOUR GAME'); setTimeout(() => location.reload(), 800); }
       else { toast('SIGNED IN'); hideModal(); syncNow(); }

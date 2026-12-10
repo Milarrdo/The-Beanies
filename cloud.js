@@ -75,30 +75,23 @@ window.BeaniesCloud = (() => {
     return data;
   }
 
-  // link the current (anonymous) account to an email → code arrives by email
-  async function linkEmail(email) {
-    const { error } = await sb.auth.updateUser({ email });
-    return error ? error.message : null;
+  // turn the guest account into a permanent one (email + password)
+  async function linkEmail(email, password) {
+    const { data, error } = await sb.auth.updateUser({ email, password });
+    if (error) return { error: error.message };
+    if (data.user) user = data.user;
+    return { confirmNeeded: !!(data.user && data.user.new_email && !data.user.email) };
   }
-  async function verifyLink(email, token) {
-    const { data, error } = await sb.auth.verifyOtp({ email, token, type: 'email_change' });
-    if (!error && data.user) user = data.user;
-    return error ? error.message : null;
-  }
-  // sign in on another device with an email that is already linked
-  async function sendCode(email) {
-    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
-    return error ? error.message : null;
-  }
-  async function verifyCode(email, token) {
-    const { data, error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
+  // sign in on another device
+  async function signIn(email, password) {
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
     if (error) return error.message;
     user = data.user; status = 'online'; profile = null;
     return null;
   }
 
   return {
-    init, ensureProfile, pushSave, pullSave, leaderboard, addFriend, linkEmail, verifyLink, sendCode, verifyCode,
+    init, ensureProfile, pushSave, pullSave, leaderboard, addFriend, linkEmail, signIn,
     get status() { return status; }, get user() { return user; }, get profile() { return profile; },
     get email() { return user && !user.is_anonymous ? (user.email || user.new_email || null) : null; },
   };
