@@ -35,56 +35,56 @@ const DRINKS = {
 // roasted-coffee suppliers. rep = reputation % needed before they will sell to you
 const SUPPLIERS = [
   { id: 'automat',  name: 'Automat Blend',       from: 'Vending depot, Slatina',  q: 1.0, price: 0,  fee: 0,  rep: 0,  desc: 'Free. Tastes like a train station at 5 am.' },
-  { id: 'zelnak',   name: 'Zelňák Roasters',     from: 'Zelný trh',               q: 2.0, price: 5,  fee: 40, rep: 45, desc: 'Market-stall roasters. Honest, nutty, fine.' },
-  { id: 'spilberk', name: 'Špilberk Coffee Co.', from: 'Under the castle',        q: 2.8, price: 9,  fee: 40, rep: 62, desc: 'Chocolatey house blend, a Brno classic.' },
-  { id: 'salina',   name: 'Šalina Pražírna',     from: 'Next to the tram depot',  q: 3.4, price: 14, fee: 50, rep: 74, desc: 'Small-batch, bright and sweet. Picky about clients.' },
-  { id: 'luzanky',  name: 'Lužánky Specialty',   from: 'A shed in Lužánky park',  q: 4.0, price: 21, fee: 60, rep: 88, desc: 'Competition-level coffee. Only sells to the best.' },
+  { id: 'zelnak',   name: 'Zelňák Roasters',     from: 'Zelný trh',               q: 2.0, price: 8,  fee: 60, rep: 45, desc: 'Market-stall roasters. Honest, nutty, fine.' },
+  { id: 'spilberk', name: 'Špilberk Coffee Co.', from: 'Under the castle',        q: 2.8, price: 14,  fee: 60, rep: 62, desc: 'Chocolatey house blend, a Brno classic.' },
+  { id: 'salina',   name: 'Šalina Pražírna',     from: 'Next to the tram depot',  q: 3.4, price: 21, fee: 80, rep: 74, desc: 'Small-batch, bright and sweet. Picky about clients.' },
+  { id: 'luzanky',  name: 'Lužánky Specialty',   from: 'A shed in Lužánky park',  q: 4.0, price: 32, fee: 90, rep: 88, desc: 'Competition-level coffee. Only sells to the best.' },
 ];
 
 // café equipment: each level has cost + label. Effects are read in game.js
 const EQUIP = {
   storage: { name: 'Coffee storage',   desc: 'How much coffee the café can keep.', levels: [
-    { label: 'Two shelves · 30', cost: 0 }, { label: 'Pantry · 60', cost: 1000 }, { label: 'Back room · 100', cost: 4000 }, { label: 'Cold store · 160', cost: 12000 } ] },
+    { label: 'Two shelves · 30', cost: 0 }, { label: 'Pantry · 60', cost: 2000 }, { label: 'Back room · 100', cost: 8000 }, { label: 'Cold store · 160', cost: 24000 } ] },
   grinder: { name: 'Grinder',          desc: 'Better grind, better taste.', levels: [
-    { label: 'Blade grinder', cost: 0 }, { label: 'Burr grinder · +0.3★', cost: 1500 }, { label: 'Precision grinder · +0.5★', cost: 7000 } ] },
+    { label: 'Blade grinder', cost: 0 }, { label: 'Burr grinder · +0.3★', cost: 3000 }, { label: 'Precision grinder · +0.5★', cost: 14000 } ] },
   espresso:{ name: 'Espresso machine', desc: 'Serves customers faster and a little better.', levels: [
-    { label: 'Home machine', cost: 0 }, { label: '1-group "Brňenka" · faster', cost: 2500 }, { label: '2-group · much faster', cost: 9000 }, { label: '3-group pro · fastest', cost: 25000 } ] },
+    { label: 'Home machine', cost: 0 }, { label: '1-group "Brňenka" · faster', cost: 5000 }, { label: '2-group · much faster', cost: 18000 }, { label: '3-group pro · fastest', cost: 50000 } ] },
   seats:   { name: 'Seating',          desc: 'More seats bring more customers and room for staff.', levels: [
-    { label: '6 seats', cost: 0 }, { label: '12 seats', cost: 2000 }, { label: '20 seats', cost: 7000 }, { label: '32 seats + terrace', cost: 20000 } ] },
+    { label: '6 seats', cost: 0 }, { label: '12 seats', cost: 4000 }, { label: '20 seats', cost: 14000 }, { label: '32 seats + terrace', cost: 40000 } ] },
   decor:   { name: 'Decor & light',    desc: 'Atmosphere raises reputation.', levels: [
-    { label: 'Bare walls', cost: 0 }, { label: 'Plants', cost: 1200 }, { label: 'Warm lighting', cost: 4000 }, { label: 'Local art wall', cost: 11000 } ] },
+    { label: 'Bare walls', cost: 0 }, { label: 'Plants', cost: 2400 }, { label: 'Warm lighting', cost: 8000 }, { label: 'Local art wall', cost: 22000 } ] },
   music:   { name: 'Music',            desc: 'Good music keeps people longer.', levels: [
-    { label: 'Silence', cost: 0 }, { label: 'Speaker + playlist', cost: 1500 }, { label: 'Vinyl corner', cost: 6000 } ] },
+    { label: 'Silence', cost: 0 }, { label: 'Speaker + playlist', cost: 3000 }, { label: 'Vinyl corner', cost: 12000 } ] },
   milk:    { name: 'Milk steamer',     desc: 'Unlocks milk drinks.', levels: [
-    { label: 'None', cost: 0 }, { label: 'Steam wand · cappuccino & latte', cost: 3000 }, { label: 'Pro steamer · flat white', cost: 8000 } ] },
+    { label: 'None', cost: 0 }, { label: 'Steam wand · cappuccino & latte', cost: 6000 }, { label: 'Pro steamer · flat white', cost: 16000 } ] },
   choc:    { name: 'Chocolate station',desc: 'Unlocks mocha and hot chocolate.', levels: [
-    { label: 'None', cost: 0 }, { label: 'Chocolate station', cost: 5000 } ] },
+    { label: 'None', cost: 0 }, { label: 'Chocolate station', cost: 10000 } ] },
   cold:    { name: 'Cold brew tower',  desc: 'Unlocks cold brew and iced latte.', levels: [
-    { label: 'None', cost: 0 }, { label: 'Cold brew tower', cost: 9000 } ] },
+    { label: 'None', cost: 0 }, { label: 'Cold brew tower', cost: 18000 } ] },
 };
 
 // baristas. skill = customers per second they can serve; perk effects read in game.js
 const STAFF = [
-  { id: 'anicka',   name: 'Anička',   hire: 1500, wage: 0.6,  skill: 0.09, perk: 'rep',     perkText: 'Regulars adore her · +reputation', look: { hair: '#1c1714', skin: '#f2d2b6', style: 'long' } },
-  { id: 'barbora',  name: 'Barbora',  hire: 1500, wage: 0.6,  skill: 0.10, perk: 'quality', perkText: 'Never pulls a bad shot · +0.15★', look: { hair: '#a07850', skin: '#efcfb2', style: 'bun' } },
-  { id: 'pepa',     name: 'Pepa',     hire: 800,  wage: 0.35, skill: 0.06, perk: null,      perkText: 'Cheap and cheerful', look: { hair: '#6d6d6d', skin: '#e8c3a3', style: 'cap', beard: true } },
-  { id: 'tomas',    name: 'Tomáš',    hire: 4000, wage: 0.9,  skill: 0.11, perk: 'art',     perkText: 'Latte art · customers accept +10% prices', look: { hair: '#4a3020', skin: '#e9c4a0', style: 'short', beard: true } },
-  { id: 'lucie',    name: 'Lucie',    hire: 2500, wage: 0.7,  skill: 0.10, perk: 'rep',     perkText: 'Remembers every regular · +reputation', look: { hair: '#d8b878', skin: '#f3d6be', style: 'long' } },
-  { id: 'ondra',    name: 'Ondra',    hire: 2000, wage: 0.55, skill: 0.09, perk: null,      perkText: 'Solid and reliable', look: { hair: '#2e2620', skin: '#e2b994', style: 'short' } },
-  { id: 'tereza',   name: 'Tereza',   hire: 3500, wage: 0.8,  skill: 0.11, perk: 'quality', perkText: 'Former latte-art champion · +0.15★', look: { hair: '#5a3a2a', skin: '#f0cfb4', style: 'bun' } },
-  { id: 'marek',    name: 'Marek',    hire: 3000, wage: 0.75, skill: 0.12, perk: null,      perkText: 'Quick and loud', look: { hair: '#8a6a4a', skin: '#e8c3a3', style: 'cap' } },
-  { id: 'kristyna', name: 'Kristýna', hire: 6000, wage: 1.0,  skill: 0.14, perk: 'speed',   perkText: 'Fastest hands in Brno', look: { hair: '#c0432f', skin: '#f4d6c0', style: 'bob' } },
+  { id: 'anicka',   name: 'Anička',   hire: 3000, wage: 1.2,  skill: 0.09, perk: 'rep',     perkText: 'Regulars adore her · +reputation', look: { hair: '#1c1714', skin: '#f2d2b6', style: 'long' } },
+  { id: 'barbora',  name: 'Barbora',  hire: 3000, wage: 1.2,  skill: 0.10, perk: 'quality', perkText: 'Never pulls a bad shot · +0.15★', look: { hair: '#a07850', skin: '#efcfb2', style: 'bun' } },
+  { id: 'pepa',     name: 'Pepa',     hire: 1600,  wage: 0.7, skill: 0.06, perk: null,      perkText: 'Cheap and cheerful', look: { hair: '#6d6d6d', skin: '#e8c3a3', style: 'cap', beard: true } },
+  { id: 'tomas',    name: 'Tomáš',    hire: 8000, wage: 1.8,  skill: 0.11, perk: 'art',     perkText: 'Latte art · customers accept +10% prices', look: { hair: '#4a3020', skin: '#e9c4a0', style: 'short', beard: true } },
+  { id: 'lucie',    name: 'Lucie',    hire: 5000, wage: 1.4,  skill: 0.10, perk: 'rep',     perkText: 'Remembers every regular · +reputation', look: { hair: '#d8b878', skin: '#f3d6be', style: 'long' } },
+  { id: 'ondra',    name: 'Ondra',    hire: 4000, wage: 1.1, skill: 0.09, perk: null,      perkText: 'Solid and reliable', look: { hair: '#2e2620', skin: '#e2b994', style: 'short' } },
+  { id: 'tereza',   name: 'Tereza',   hire: 7000, wage: 1.6,  skill: 0.11, perk: 'quality', perkText: 'Former latte-art champion · +0.15★', look: { hair: '#5a3a2a', skin: '#f0cfb4', style: 'bun' } },
+  { id: 'marek',    name: 'Marek',    hire: 6000, wage: 1.5, skill: 0.12, perk: null,      perkText: 'Quick and loud', look: { hair: '#8a6a4a', skin: '#e8c3a3', style: 'cap' } },
+  { id: 'kristyna', name: 'Kristýna', hire: 12000, wage: 2.0,  skill: 0.14, perk: 'speed',   perkText: 'Fastest hands in Brno', look: { hair: '#c0432f', skin: '#f4d6c0', style: 'bob' } },
 ];
 
 // green beans for your own roastery. rep = reputation % the importer requires, lab = lab level needed
 const ORIGINS = {
-  house:    { name: 'House',       country: 'Brazil · Santos',  q: 2.0, price: 4,  ideal: 4, flavor: 'Nutty',   color: '#9c8a74', rep: 0 },
-  cerrado:  { name: 'Cerrado',     country: 'Brazil · Cerrado', q: 2.6, price: 5,  ideal: 4, flavor: 'Cocoa',   color: '#7a5a3c', rep: 0 },
-  doichang: { name: 'Doi Chang',   country: 'Thailand',         q: 3.0, price: 7,  ideal: 5, flavor: 'Hazel',   color: '#5b4632', rep: 60 },
-  tarrazu:  { name: 'Tarrazú',     country: 'Costa Rica',       q: 3.5, price: 8,  ideal: 3, flavor: 'Lemon',   color: '#c9a443', rep: 70 },
-  huila:    { name: 'Huila',       country: 'Colombia',         q: 3.6, price: 9,  ideal: 3, flavor: 'Caramel', color: '#b8743a', rep: 75 },
-  yirga:    { name: 'Yirgacheffe', country: 'Ethiopia',         q: 4.5, price: 13, ideal: 1, flavor: 'Berry',   color: '#a3473b', rep: 85, lab: 1 },
-  gesha:    { name: 'Gesha',       country: 'Panama',           q: 5.0, price: 26, ideal: 1, flavor: 'Jasmine', color: '#d8c6a0', rep: 92, lab: 2 },
+  house:    { name: 'House',       country: 'Brazil · Santos',  q: 2.0, price: 5.2,  ideal: 4, flavor: 'Nutty',   color: '#9c8a74', rep: 0 },
+  cerrado:  { name: 'Cerrado',     country: 'Brazil · Cerrado', q: 2.6, price: 6.5,  ideal: 4, flavor: 'Cocoa',   color: '#7a5a3c', rep: 0 },
+  doichang: { name: 'Doi Chang',   country: 'Thailand',         q: 3.0, price: 9.1,  ideal: 5, flavor: 'Hazel',   color: '#5b4632', rep: 60 },
+  tarrazu:  { name: 'Tarrazú',     country: 'Costa Rica',       q: 3.5, price: 10.4,  ideal: 3, flavor: 'Lemon',   color: '#c9a443', rep: 70 },
+  huila:    { name: 'Huila',       country: 'Colombia',         q: 3.6, price: 11.7,  ideal: 3, flavor: 'Caramel', color: '#b8743a', rep: 75 },
+  yirga:    { name: 'Yirgacheffe', country: 'Ethiopia',         q: 4.5, price: 16.9, ideal: 1, flavor: 'Berry',   color: '#a3473b', rep: 85, lab: 1 },
+  gesha:    { name: 'Gesha',       country: 'Panama',           q: 5.0, price: 33.8, ideal: 1, flavor: 'Jasmine', color: '#d8c6a0', rep: 92, lab: 2 },
 };
 const ROASTS = ['CINNAMON', 'LIGHT', 'CITY', 'MEDIUM', 'FULL CITY', 'DARK', 'FRENCH'];
 const ROAST_COLORS = ['#e3c48e', '#d0a160', '#b57f43', '#94592a', '#73441f', '#4f3420', '#2f2420'];
@@ -92,17 +92,17 @@ const ROAST_COLORS = ['#e3c48e', '#d0a160', '#b57f43', '#94592a', '#73441f', '#4
 // roastery equipment (bought after you build the roastery)
 const R_EQUIP = {
   roaster: { name: 'Roasting machine', desc: 'Bigger drum, bigger batches.', levels: [
-    { label: 'Small 5 kg drum · 10 per batch', cost: 0 }, { label: 'Medium 12 kg · 16 per batch', cost: 12000 }, { label: 'Large 25 kg · 24 per batch', cost: 30000 }, { label: 'Industrial · 34 per batch', cost: 70000 } ] },
+    { label: 'Small 5 kg drum · 10 per batch', cost: 0 }, { label: 'Medium 12 kg · 16 per batch', cost: 24000 }, { label: 'Large 25 kg · 24 per batch', cost: 60000 }, { label: 'Industrial · 34 per batch', cost: 140000 } ] },
   storage: { name: 'Green bean store', desc: 'Room for green beans.', levels: [
-    { label: 'Pallet corner · 150', cost: 0 }, { label: 'Store room · 300', cost: 6000 }, { label: 'Warehouse bay · 600', cost: 15000 } ] },
+    { label: 'Pallet corner · 150', cost: 0 }, { label: 'Store room · 300', cost: 12000 }, { label: 'Warehouse bay · 600', cost: 30000 } ] },
   cooling: { name: 'Cooling tray', desc: 'Stops the roast at the right second.', levels: [
-    { label: 'None', cost: 0 }, { label: 'Cooling tray · +0.2★', cost: 8000 }, { label: 'Air cooler · +0.4★', cost: 20000 } ] },
+    { label: 'None', cost: 0 }, { label: 'Cooling tray · +0.2★', cost: 16000 }, { label: 'Air cooler · +0.4★', cost: 40000 } ] },
   van:     { name: 'Packing & van', desc: 'Your own delivery to SGØK.', levels: [
-    { label: 'Old van · carries 12', cost: 0 }, { label: 'Packing line + van · carries 24', cost: 7000 }, { label: 'Two vans · carries 40', cost: 18000 } ] },
+    { label: 'Old van · carries 12', cost: 0 }, { label: 'Packing line + van · carries 24', cost: 14000 }, { label: 'Two vans · carries 40', cost: 36000 } ] },
   lab:     { name: 'Cupping lab', desc: 'Taste, measure, perfect.', levels: [
-    { label: 'None', cost: 0 }, { label: 'Cupping table · blends of 3 origins', cost: 15000 }, { label: 'Roast profiling · bigger bonus at ideal roast', cost: 35000 } ] },
+    { label: 'None', cost: 0 }, { label: 'Cupping table · blends of 3 origins', cost: 30000 }, { label: 'Roast profiling · bigger bonus at ideal roast', cost: 70000 } ] },
 };
-const ROASTERY_PRICE = 25000;
+const ROASTERY_PRICE = 45000;
 
 // sequential goals; unlock = features opened when claimed
 const GOALS = [
@@ -128,14 +128,14 @@ const GOALS = [
   { text: 'Hire 5 baristas in total',         reward: 15000, p: s => s.cafes.reduce((a, c) => a + c.staff.length, 0) / 5 },
   { text: 'Serve The Homies 25 times',        reward: 20000, p: s => (s.stats.homies || 0) / 25 },
   { text: 'Run 5 cafés',                      reward: 50000, p: s => s.cafes.length / 5 },
-  { text: 'Earn 200 000 Kč from sales',       reward: 25000, p: s => s.stats.earned / 200000 },
-  { text: 'Reach company value 400 000 Kč',   reward: 30000, unlock: ['praha'],          p: (s, G) => G.companyValue() / 400000 },
+  { text: 'Earn 500 000 Kč from sales',       reward: 25000, p: s => s.stats.earned / 500000 },
+  { text: 'Reach company value 1 000 000 Kč',   reward: 30000, unlock: ['praha'],          p: (s, G) => G.companyValue() / 1000000 },
   { text: 'Open a café in Praha',             reward: 40000, p: s => +(s.city === 'praha' || !!(s.cityData && s.cityData.praha)) },
   { text: 'Roast Gesha',                      reward: 60000, p: s => +(!!s.roastery && (s.roastery.blend.parts.gesha || 0) > 0) },
-  { text: 'Reach company value 1 200 000 Kč', reward: 80000, unlock: ['bratislava'],     p: (s, G) => G.companyValue() / 1200000 },
+  { text: 'Reach company value 3 000 000 Kč', reward: 80000, unlock: ['bratislava'],     p: (s, G) => G.companyValue() / 3000000 },
   { text: 'Open a café in Bratislava',        reward: 100000, p: s => +(s.city === 'bratislava' || !!(s.cityData && s.cityData.bratislava)) },
   { text: 'Run 12 cafés across your cities',  reward: 150000, p: s => (s.cafes.length + Object.values(s.cityData || {}).reduce((a, c) => a + c.cafes.length, 0)) / 12 },
-  { text: 'Reach company value 5 000 000 Kč', reward: 300000, p: (s, G) => G.companyValue() / 5000000 },
+  { text: 'Reach company value 12 000 000 Kč', reward: 300000, p: (s, G) => G.companyValue() / 12000000 },
 ];
 const FEATURE_NAMES = { supply: 'Coffee suppliers', menu: 'Drinks menu', equipment: 'Café equipment', staff: 'Baristas', speed: 'Fast forward', daily: 'Daily tasks', roastery: 'Your own roastery', events: 'City events', network: 'More cafés', warehouse: 'Warehouse', praha: 'Praha', bratislava: 'Bratislava' };
 

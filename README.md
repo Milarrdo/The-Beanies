@@ -13,5 +13,6 @@ Plays as a web app (PWA) on iPhone and iPad: open the page in Safari → Share �
 6. ✅ v5 — café network (up to 5, each with own menu/staff/look), warehouse with bulk orders & auto van, 6 customer types by district (students, tourists, office, families, teens, The Homies)
 7. ✅ v6 — Big Coffee 🐙 rival opens branches near your cafés; beat it with quality & reputation or a neighbours' petition
 8. ✅ v7 — Praha & Bratislava (own maps, shared money, cities run in the background), lo-fi music + sound effects + city sounds, seasons (Christmas, New Year, Valentine, Easter, summer, autumn, Halloween) with limited drinks and decorations, random holidays with fireworks/balloons/lanterns, harder economy (debt possible)
+9. ✅ v7.1 — slower economy (higher costs, wages, rent; Praha at 1M value, Bratislava at 3M), fast-forward ×2, better "Start over"
 8. New cities, sound & music
 9. Polish — sound, music, more animation

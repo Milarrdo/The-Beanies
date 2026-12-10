@@ -10,7 +10,7 @@ const OFFLINE_PACE = 0.5;          // the city runs at half pace while you're aw
 const SACK = 50;
 const BASE_DEMAND = 0.25;          // customers per second before modifiers
 const OWNER_SKILL = 0.10;          // you serve customers yourself until you hire baristas
-const ROASTERY_UPKEEP = 0.8;       // Kč per second
+const ROASTERY_UPKEEP = 2.0;       // Kč per second
 const COURIER_SPEED = 120;
 const FLAMES = {
   low:    { label: 'LOW',    time: 30, q: +0.5 },
@@ -48,10 +48,10 @@ const CITIES = {
   brno: { name: 'Brno', river: 'SVRATKA', park: 'LUŽÁNKY', lat: 49.195, lon: 16.608, tram: '#b8322a', price: 0,
     landmarks: [{ id: 'spilberk', style: 'fortress', name: 'Špilberk' }, { id: 'petrov', style: 'church', name: 'Petrov' }, { id: 'svobody', style: 'square', name: 'nám. Svobody' }, { id: 'station', style: 'station', name: 'Hlavní nádraží' }],
     districts: ['VEVEŘÍ', 'ZÁBRDOVICE', 'KRÁLOVO POLE', 'STARÉ BRNO', 'ŽIDENICE'], students: [[260, 60], [1250, 280]] },
-  praha: { name: 'Praha', river: 'VLTAVA', park: 'LETNÁ', lat: 50.087, lon: 14.421, tram: '#c22f2f', price: 100000,
+  praha: { name: 'Praha', river: 'VLTAVA', park: 'LETNÁ', lat: 50.087, lon: 14.421, tram: '#c22f2f', price: 300000,
     landmarks: [{ id: 'hrad', style: 'castle', name: 'Pražský hrad' }, { id: 'tyn', style: 'church', name: 'Týnský chrám' }, { id: 'staromak', style: 'square', name: 'Staroměstské nám.' }, { id: 'hlnadr', style: 'station', name: 'Hlavní nádraží' }],
     districts: ['MALÁ STRANA', 'KARLÍN', 'DEJVICE', 'SMÍCHOV', 'VINOHRADY'], students: [[200, 60], [900, 320]] },
-  bratislava: { name: 'Bratislava', river: 'DUNAJ', park: 'SAD J. KRÁĽA', lat: 48.148, lon: 17.107, tram: '#d0402c', price: 300000,
+  bratislava: { name: 'Bratislava', river: 'DUNAJ', park: 'SAD J. KRÁĽA', lat: 48.148, lon: 17.107, tram: '#d0402c', price: 900000,
     landmarks: [{ id: 'bhrad', style: 'whitecastle', name: 'Bratislavský hrad' }, { id: 'modry', style: 'bluechurch', name: 'Modrý kostolík' }, { id: 'hlavne', style: 'square', name: 'Hlavné námestie' }, { id: 'ufo', style: 'ufo', name: 'Most SNP · UFO' }],
     districts: ['STARÉ MESTO', 'NIVY', 'KARLOVA VES', 'PETRŽALKA', 'RUŽINOV'], students: [[700, 420], [200, 80]] },
 };
@@ -123,8 +123,8 @@ function segmentMix(c, parks, L) {
 }
 
 // ---------- state ----------
-const CAFE_PRICES = [0, 20000, 40000, 80000, 160000], MAX_CAFES = 5;
-const WAREHOUSE_PRICE = 15000, WH_CAP = 300, WH_UPKEEP = 0.5, WH_VAN_CAP = 30, WH_VAN_SPEED = 135;
+const CAFE_PRICES = [0, 40000, 100000, 220000, 450000], MAX_CAFES = 5;
+const WAREHOUSE_PRICE = 30000, WH_CAP = 300, WH_UPKEEP = 1.5, WH_VAN_CAP = 30, WH_VAN_SPEED = 135;
 function newCafe(name, plot) {
   return {
     name, plot, shelf: 20, q: 1, rep: 0.5, acc: 0,
@@ -151,6 +151,7 @@ function fillDefaults() {
   for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks', 'warehouse', 'rival', 'city', 'cityData']) if (S[k] === undefined) S[k] = d[k];
   if (S.ui.music === undefined) { S.ui.music = true; S.ui.sfx = true; S.ui.ambient = true; }
   if (S.citySeed === undefined) S.citySeed = 0;   // older saves keep the original layout
+  if (S.speed > 2) S.speed = 2;
   for (const c of S.cafes) { if (!c.look) c.look = d.cafes[0].look; if (!c.supply) c.supply = { src: 'automat', auto: true, order: null }; }
   if (S.stats.homies === undefined) S.stats.homies = 0;
 }
@@ -231,7 +232,7 @@ const chainRep = () => Math.max(...S.cafes.map(c => repPct(c)));
 const shelfCap = (c = C()) => STORAGE_CAP[c.equip.storage];
 const staffMax = (c = C()) => 1 + c.equip.seats;
 const wages = (c = C()) => staffDefs(c).reduce((a, s) => a + s.wage, 0);
-const rentCost = (c = C()) => 1.2 + 0.5 * c.equip.seats;
+const rentCost = (c = C()) => 1.6 + 1.0 * c.equip.seats;
 const cityCost = d => d.cafes.reduce((a, c) => a + rentCost(c) + wages(c), 0) + (d.roastery ? ROASTERY_UPKEEP : 0) + (d.warehouse ? WH_UPKEEP : 0);
 const costPerSec = () => cityCost(S);
 const serviceCap = (c = C()) => (OWNER_SKILL + staffDefs(c).reduce((a, s) => a + s.skill, 0)) * MACHINE_F[c.equip.espresso];
@@ -1128,7 +1129,7 @@ function bindStaff() {
 }
 
 // --- plot: park or roastery ---
-const PARK_PRICE = 6000;
+const PARK_PRICE = 15000;
 const parkGain = (parks, k) => Math.max(...S.cafes.map(c => locationInfo(cafePos(c), [...parks, k]).demand - locationInfo(cafePos(c), parks).demand));
 BUILD.plot = {
   html: () => {
@@ -1427,6 +1428,22 @@ BUILD.goals = {
 const modal = $('#modal');
 function showModal(html, bind) { modal.innerHTML = `<div class="card">${html}</div>`; modal.classList.remove('hidden'); if (bind) bind(modal); }
 function hideModal() { modal.classList.add('hidden'); }
+function startOver() {
+  showModal(`<h2>START OVER?</h2><p>All cafés, cities, money and goals are gone for good. Your name, chain name, login and friends stay.</p>
+    <button class="btn" data-yes style="background:#c96a4a;color:#fff">Yes, start from zero</button><button class="btn ghost" data-no>Keep playing</button>`, m => {
+    m.querySelector('[data-no]').onclick = hideModal;
+    m.querySelector('[data-yes]').onclick = async () => {
+      const keep = { profile: S.profile, cafe: S.city === 'brno' ? S.cafes[0].name : S.cityData.brno.cafes[0].name, ui: { music: S.ui.music, sfx: S.ui.sfx, ambient: S.ui.ambient } };
+      S = newState(); S.profile = keep.profile; Object.assign(S.ui, keep.ui);
+      S.cafes[0].name = keep.cafe;
+      S.lastActive = Date.now();
+      localStorage.setItem(SAVE_KEY, JSON.stringify(S));
+      m.querySelector('[data-yes]').textContent = 'Resetting…';
+      try { await syncNow(); } catch (e) {}
+      location.reload();
+    };
+  });
+}
 function welcomeBack(r) {
   showModal(`<h2>WELCOME BACK</h2><p>You were away for ${fmtAway(r.secs)}. ${C().name} kept brewing at half pace.</p>
     <div class="stats"><div><b>${fmt(r.cups)}</b><span>Cups sold</span></div><div><b>${r.money >= 0 ? '+' : ''}${fmt(r.money)}</b><span>Kč net</span></div></div>
@@ -1806,11 +1823,7 @@ function menu() {
     };
     const l = m.querySelector('[data-link]'); if (l) l.onclick = () => emailFlow('link');
     const si = m.querySelector('[data-signin]'); if (si) si.onclick = () => emailFlow('signin');
-    const r = m.querySelector('[data-reset]'); let armed = false;
-    r.onclick = () => {
-      if (!armed) { armed = true; r.textContent = 'Tap again to erase everything'; r.style.background = '#c96a4a'; r.style.color = '#fff'; return; }
-      const prof = S.profile; S = newState(); S.profile = prof; save(); syncNow().then(() => location.reload());
-    };
+    m.querySelector('[data-reset]').onclick = startOver;
   });
 }
 function emailFlow(mode) {
@@ -2138,8 +2151,8 @@ function checkSeason() {
   S.ui.seasonSeen = key;
   const all = [S.cafes, ...Object.values(S.cityData || {}).map(c => c.cafes)].flat();
   for (const c of all) for (const [id, d] of Object.entries(DRINKS)) if (d.season && seasonActive(d.season)) {
-    if (!c.menu[id]) c.menu[id] = { on: true, price: d.fair };
-    else c.menu[id].on = true;
+    if (!c.menu[id]) c.menu[id] = { on: false, price: d.fair };
+    if (!c.menu[id].on && menuCount(c) < menuSlots(c)) c.menu[id].on = true;
   }
   const I = SEASON_INFO[SEASON];
   if (S.tut >= TUT_STEPS.length) toast(`${I.icon} ${I.hello.toUpperCase()}`);
