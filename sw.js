@@ -1,6 +1,6 @@
 // Beanies service worker — offline play, picks up updates in the background
-const CACHE = 'beanies-stage1-v1';
-const FILES = ['./', 'index.html', 'style.css', 'game.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'beanies-stage2-v1';
+const FILES = ['./', 'index.html', 'style.css', 'data.js', 'game.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

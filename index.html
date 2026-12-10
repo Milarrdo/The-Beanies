@@ -21,7 +21,7 @@
   <header id="hud">
     <div class="city">
       <h1>BRNO</h1>
-      <span id="date">JANUARY · DAY 1</span>
+      <span id="value">VALUE 0 KČ</span>
     </div>
     <div class="hud-right">
       <div class="pill" id="money-pill"><span id="money">0</span><small>KČ</small></div>
@@ -34,10 +34,25 @@
     </div>
   </header>
 
+  <div id="event" class="hidden"></div>
+
+  <nav id="dock">
+    <button class="dock-btn" id="goals-btn" aria-label="Goals">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke-width="2"/><circle cx="12" cy="12" r="5" fill="none" stroke-width="2"/><circle cx="12" cy="12" r="1.6"/></svg>
+      <span>GOALS</span><i class="badge hidden"></i>
+    </button>
+    <button class="dock-btn" id="research-btn" aria-label="Research">
+      <svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3" fill="none" stroke-width="2" stroke-linejoin="round"/><path d="M7.5 15h9" stroke-width="2"/></svg>
+      <span>RESEARCH</span><i class="badge hidden"></i>
+      <svg class="ring" viewBox="0 0 60 60"><circle cx="30" cy="30" r="27"/></svg>
+    </button>
+  </nav>
+
   <div id="toast" class="hidden"></div>
   <div id="panel" class="hidden"></div>
   <div id="modal" class="hidden"></div>
 </div>
+<script src="data.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
