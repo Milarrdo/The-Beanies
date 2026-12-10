@@ -1,6 +1,16 @@
 /* BEANIES — game data */
 window.BEANIES_DATA = (() => {
 
+// customer types. elast = price sensitivity, vol = how many, pref = drink preferences
+const SEGMENTS = {
+  students: { name: 'Students',          icon: '🎓', elast: 3.0, vol: 1.3, pref: { espresso: 1.2, americano: 1.3, latte: 1.3, cappuccino: 1.1, icedlatte: 1.0, coldbrew: 0.8, mocha: 0.6, flatwhite: 0.6, hotchoc: 0.8 }, desc: 'Lots of them, love cheap drinks.' },
+  tourists: { name: 'Tourists',          icon: '📷', elast: 1.1, vol: 0.9, likes: 'decor', pref: { cappuccino: 1.5, flatwhite: 1.3, icedlatte: 1.2, latte: 1.2, mocha: 1.1, espresso: 0.8, americano: 0.7, hotchoc: 1.0, coldbrew: 1.0 }, desc: 'Pay well, want a pretty café.' },
+  office:   { name: 'Office workers',    icon: '💼', elast: 2.0, vol: 1.1, pref: { espresso: 1.5, americano: 1.5, flatwhite: 1.3, coldbrew: 1.1, cappuccino: 0.9, latte: 0.8, mocha: 0.5, hotchoc: 0.3, icedlatte: 0.8 }, desc: 'Strong coffee, fast.' },
+  families: { name: 'Families & locals', icon: '👨‍👩‍👧', elast: 2.2, vol: 1.0, likes: 'park', pref: { hotchoc: 1.8, latte: 1.3, mocha: 1.4, cappuccino: 1.1, icedlatte: 1.0, espresso: 0.4, americano: 0.5, flatwhite: 0.7, coldbrew: 0.5 }, desc: 'Love parks and hot chocolate.' },
+  teens:    { name: 'Teens hanging out', icon: '🛹', elast: 2.6, vol: 0.9, pref: { icedlatte: 1.6, hotchoc: 1.4, coldbrew: 1.2, mocha: 1.2, latte: 1.0, espresso: 0.3, americano: 0.4, cappuccino: 0.8, flatwhite: 0.5 }, desc: 'Sit for hours, order little. Take up seats.' },
+  homies:   { name: 'The Homies',        icon: '😎', elast: 0.4, vol: 1.0, tip: 0.6, pref: { flatwhite: 1.5, coldbrew: 1.4, espresso: 1.2, cappuccino: 1.1, latte: 1.0, mocha: 1.0, americano: 1.0, icedlatte: 1.2, hotchoc: 0.6 }, desc: 'Rare legends. Pay anything and tip big.' },
+};
+
 // shots = portions of coffee used; extra = milk/syrup/cup cost in Kč; fair = price customers find fair; needs = café equipment
 const DRINKS = {
   espresso:   { name: 'Espresso',      shots: 1, extra: 2,  fair: 45, pop: 0.9, tags: ['hot'] },
@@ -51,6 +61,10 @@ const STAFF = [
   { id: 'barbora',  name: 'Barbora',  hire: 1500, wage: 0.6,  skill: 0.10, perk: 'quality', perkText: 'Never pulls a bad shot · +0.15★', look: { hair: '#a07850', skin: '#efcfb2', style: 'bun' } },
   { id: 'pepa',     name: 'Pepa',     hire: 800,  wage: 0.35, skill: 0.06, perk: null,      perkText: 'Cheap and cheerful', look: { hair: '#6d6d6d', skin: '#e8c3a3', style: 'cap', beard: true } },
   { id: 'tomas',    name: 'Tomáš',    hire: 4000, wage: 0.9,  skill: 0.11, perk: 'art',     perkText: 'Latte art · customers accept +10% prices', look: { hair: '#4a3020', skin: '#e9c4a0', style: 'short', beard: true } },
+  { id: 'lucie',    name: 'Lucie',    hire: 2500, wage: 0.7,  skill: 0.10, perk: 'rep',     perkText: 'Remembers every regular · +reputation', look: { hair: '#d8b878', skin: '#f3d6be', style: 'long' } },
+  { id: 'ondra',    name: 'Ondra',    hire: 2000, wage: 0.55, skill: 0.09, perk: null,      perkText: 'Solid and reliable', look: { hair: '#2e2620', skin: '#e2b994', style: 'short' } },
+  { id: 'tereza',   name: 'Tereza',   hire: 3500, wage: 0.8,  skill: 0.11, perk: 'quality', perkText: 'Former latte-art champion · +0.15★', look: { hair: '#5a3a2a', skin: '#f0cfb4', style: 'bun' } },
+  { id: 'marek',    name: 'Marek',    hire: 3000, wage: 0.75, skill: 0.12, perk: null,      perkText: 'Quick and loud', look: { hair: '#8a6a4a', skin: '#e8c3a3', style: 'cap' } },
   { id: 'kristyna', name: 'Kristýna', hire: 6000, wage: 1.0,  skill: 0.14, perk: 'speed',   perkText: 'Fastest hands in Brno', look: { hair: '#c0432f', skin: '#f4d6c0', style: 'bob' } },
 ];
 
@@ -88,23 +102,29 @@ const GOALS = [
   { text: 'Order coffee from a real roaster', reward: 800,   unlock: ['menu'],           p: s => +(s.stats.paidOrders > 0) },
   { text: 'Earn 2 500 Kč from sales',         reward: 1200,  unlock: ['equipment'],      p: s => s.stats.earned / 2500 },
   { text: 'Buy something for your café',      reward: 1500,  unlock: ['staff', 'speed'], p: s => +(s.stats.equipBought > 0) },
-  { text: 'Hire your first barista',          reward: 2000,  unlock: ['daily'],          p: s => +(s.cafe.staff.length > 0) },
+  { text: 'Hire your first barista',          reward: 2000,  unlock: ['daily'],          p: s => +s.cafes.some(c => c.staff.length > 0) },
   { text: 'Put 3 drinks on the menu',         reward: 2500,  p: (s, G) => G.menuCount() / 3 },
   { text: 'Sell 600 cups',                    reward: 4000,  unlock: ['roastery'],       p: s => s.stats.cups / 600 },
   { text: 'Build your own roastery',          reward: 5000,  unlock: ['events'],         p: s => +!!s.roastery },
+  { text: 'Sell 1 500 cups',                  reward: 5000,  unlock: ['network'],        p: s => s.stats.cups / 1500 },
+  { text: 'Open your second café',            reward: 8000,  unlock: ['warehouse'],      p: s => +(s.cafes.length >= 2) },
+  { text: 'Build a warehouse',                reward: 6000,  p: s => +!!s.warehouse },
   { text: 'Roast something new',              reward: 3000,  p: s => +(!!s.roastery && JSON.stringify(s.roastery.blend) !== '{"parts":{"house":100},"roast":4}') },
-  { text: 'Reach 80% reputation',             reward: 5000,  p: s => s.cafe.rep / 1.17 / 0.8 },
+  { text: 'Reach 80% reputation in a café',   reward: 5000,  p: s => Math.max(...s.cafes.map(c => c.rep)) / 1.17 / 0.8 },
+  { text: 'Run 3 cafés',                      reward: 15000, p: s => s.cafes.length / 3 },
   { text: 'Build the cupping lab',            reward: 6000,  p: s => +(!!s.roastery && s.roastery.equip.lab > 0) },
   { text: 'Roast a blend of 2+ origins',      reward: 6000,  p: s => s.roastery ? Object.values(s.roastery.blend.parts).filter(v => v > 0).length / 2 : 0 },
   { text: 'Sell 3 000 cups',                  reward: 10000, p: s => s.stats.cups / 3000 },
   { text: 'Serve coffee at 4★ quality',       reward: 12000, p: (s, G) => G.serveQ() / 4 },
-  { text: 'Hire 3 baristas',                  reward: 15000, p: s => s.cafe.staff.length / 3 },
+  { text: 'Hire 5 baristas in total',         reward: 15000, p: s => s.cafes.reduce((a, c) => a + c.staff.length, 0) / 5 },
+  { text: 'Serve The Homies 25 times',        reward: 20000, p: s => (s.stats.homies || 0) / 25 },
+  { text: 'Run 5 cafés',                      reward: 50000, p: s => s.cafes.length / 5 },
   { text: 'Earn 200 000 Kč from sales',       reward: 25000, p: s => s.stats.earned / 200000 },
   { text: 'Reach company value 500 000 Kč',   reward: 40000, p: (s, G) => G.companyValue() / 500000 },
   { text: 'Roast Gesha',                      reward: 60000, p: s => +(!!s.roastery && (s.roastery.blend.parts.gesha || 0) > 0) },
   { text: 'Reach company value 2 000 000 Kč', reward: 150000, p: (s, G) => G.companyValue() / 2000000 },
 ];
-const FEATURE_NAMES = { supply: 'Coffee suppliers', menu: 'Drinks menu', equipment: 'Café equipment', staff: 'Baristas', speed: 'Fast forward', daily: 'Daily tasks', roastery: 'Your own roastery', events: 'City events' };
+const FEATURE_NAMES = { supply: 'Coffee suppliers', menu: 'Drinks menu', equipment: 'Café equipment', staff: 'Baristas', speed: 'Fast forward', daily: 'Daily tasks', roastery: 'Your own roastery', events: 'City events', network: 'More cafés', warehouse: 'Warehouse' };
 
 // daily tasks (reset at local midnight). k = stat key counted since the day started
 const DAILY_POOL = [
@@ -128,5 +148,5 @@ const EVENTS = [
   { id: 'bigcoffee',icon: '🐙', name: 'Big Coffee promo',     desc: 'A chain gives away free cups: −25% customers', dur: 150, demand: 0.75 },
 ];
 
-return { DRINKS, SUPPLIERS, EQUIP, STAFF, ORIGINS, ROASTS, ROAST_COLORS, R_EQUIP, ROASTERY_PRICE, GOALS, FEATURE_NAMES, DAILY_POOL, EVENTS };
+return { SEGMENTS, DRINKS, SUPPLIERS, EQUIP, STAFF, ORIGINS, ROASTS, ROAST_COLORS, R_EQUIP, ROASTERY_PRICE, GOALS, FEATURE_NAMES, DAILY_POOL, EVENTS };
 })();

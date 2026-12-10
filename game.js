@@ -1,10 +1,10 @@
 /* BEANIES — v3: SGØK café, coffee suppliers, café equipment, baristas, your own roastery on a plot */
 (() => {
 'use strict';
-const { DRINKS, SUPPLIERS, EQUIP, STAFF, ORIGINS, ROASTS, ROAST_COLORS, R_EQUIP, ROASTERY_PRICE, GOALS, FEATURE_NAMES, DAILY_POOL, EVENTS } = window.BEANIES_DATA;
+const { SEGMENTS, DRINKS, SUPPLIERS, EQUIP, STAFF, ORIGINS, ROASTS, ROAST_COLORS, R_EQUIP, ROASTERY_PRICE, GOALS, FEATURE_NAMES, DAILY_POOL, EVENTS } = window.BEANIES_DATA;
 
 // ---------- constants ----------
-const SAVE_KEY = 'beanies-save-v4';
+const SAVE_KEY = 'beanies-save-v5';
 const MAX_OFFLINE = 8 * 3600;      // real seconds counted while away
 const OFFLINE_PACE = 0.5;          // the city runs at half pace while you're away
 const SACK = 50;
@@ -69,21 +69,12 @@ function genLayout(seed) {
   const cx = blockX(cafe[0]) + B / 2, cy = blockY(cafe[1]) + B / 2;
   return { seed, cafeBlock: cafe, cafe: { x: cx, y: cy, door: [cx, 180 + 180 * cafe[1]] }, plots };
 }
-let LAYOUT, CAFE, PLOTS, COURIER_ROUTE;
+let LAYOUT, PLOTS;
 const plotCenter = (k, L) => { const p = (L || LAYOUT).plots[k]; return { x: blockX(p[0]) + B / 2, y: blockY(p[1]) + B / 2 }; };
-function applyLayout() {
-  LAYOUT = genLayout(S.citySeed); CAFE = LAYOUT.cafe; PLOTS = LAYOUT.plots;
-  COURIER_ROUTE = makeRoute([[-200, CAFE.door[1]], CAFE.door]);
-}
-function roasteryRoute(k) {
-  const [i, j] = PLOTS[k], dx = 90 + 180 * i, dy = 180 + 180 * j;
-  let vx = i >= 1 ? 180 * i : 180;
-  if (Math.abs(vx - CAFE.door[0]) < 1) vx += 180;
-  return makeRoute([CAFE.door, [vx, CAFE.door[1]], [vx, dy], [dx, dy]]);
-}
+function applyLayout() { LAYOUT = genLayout(S.citySeed); PLOTS = LAYOUT.plots; }
 // location bonus of the café: parks nearby, tram stop, landmarks
-function locationInfo(L, parks) {
-  const c = L.cafe, out = [];
+function locationInfo(c, parks, L) {
+  L = L || LAYOUT; const out = [];
   let demand = 0, rep = 0;
   for (const k of parks || []) {
     const p = plotCenter(k, L), d = Math.hypot(p.x - c.x, p.y - c.y), f = Math.max(0, 1 - d / 800);
@@ -97,86 +88,157 @@ function locationInfo(L, parks) {
   }
   return { demand, rep, out };
 }
+// which customer types live around a spot
+const ZONES = {
+  students: [[260, 60], [1250, 280]],
+  tourists: LANDMARKS.map(l => [blockX(l.i) + B / 2, blockY(l.j) + B / 2]),
+  office: [[blockX(4) + 70, blockY(2) + 70], [blockX(6) + 70, blockY(4) + 70], [1400, 820]],
+  families: [[720, 60]],
+  teens: [...TRAM_STOPS, [blockX(6) + 70, blockY(4) + 70]],
+};
+function segmentMix(c, parks, L) {
+  L = L || LAYOUT; const w = {};
+  for (const k of Object.keys(SEGMENTS)) {
+    if (k === 'homies') { w[k] = 0.035; continue; }
+    let v = 0.15;
+    const pts = k === 'families' ? [...ZONES.families, ...(parks || []).map(p => { const q = plotCenter(p, L); return [q.x, q.y]; })] : ZONES[k];
+    for (const [x, y] of pts) v += Math.max(0, 1 - Math.hypot(x - c.x, y - c.y) / 480);
+    w[k] = v;
+  }
+  const tot = Object.entries(w).filter(([k]) => k !== 'homies').reduce((a, [, v]) => a + v, 0);
+  for (const k of Object.keys(w)) if (k !== 'homies') w[k] = w[k] / tot * (1 - w.homies);
+  return w;
+}
 
 // ---------- state ----------
+const CAFE_PRICES = [0, 20000, 40000, 80000, 160000], MAX_CAFES = 5;
+const WAREHOUSE_PRICE = 15000, WH_CAP = 300, WH_UPKEEP = 0.5, WH_VAN_CAP = 30, WH_VAN_SPEED = 135;
+function newCafe(name, plot) {
+  return {
+    name, plot, shelf: 20, q: 1, rep: 0.5, acc: 0,
+    menu: { espresso: { on: true, price: 40 } },
+    equip: { storage: 0, grinder: 0, espresso: 0, seats: 0, decor: 0, music: 0, milk: 0, choc: 0, cold: 0 },
+    staff: [], look: { color: 'red', shape: 'round', awning: false },
+    supply: { src: 'automat', auto: true, order: null },
+  };
+}
 function newState() {
   return {
-    v: 4, money: 1500, t: 0, speed: 1, feat: [], coach: [], tut: 0,
+    v: 5, money: 1500, t: 0, speed: 1, feat: [], coach: [], tut: 0,
     citySeed: 1 + Math.floor(Math.random() * 1e9), parks: [],
-    cafe: {
-      name: 'SGØK', shelf: 20, q: 1, rep: 0.5, acc: 0,
-      menu: { espresso: { on: true, price: 40 } },
-      equip: { storage: 0, grinder: 0, espresso: 0, seats: 0, decor: 0, music: 0, milk: 0, choc: 0, cold: 0 },
-      staff: [], look: { color: 'red', shape: 'round', awning: false },
-    },
-    supply: { src: 'automat', auto: true, order: null },
-    roastery: null,
+    cafes: [newCafe('SGØK', null)],
+    roastery: null, warehouse: null,
     goal: 0, daily: null, event: null, nextEvent: 240,
-    stats: { cups: 0, earned: 0, invested: 0, milk: 0, sacks: 0, batches: 0, orders: 0, paidOrders: 0, deliveries: 0, equipBought: 0, sold: {} },
+    stats: { cups: 0, earned: 0, invested: 0, milk: 0, sacks: 0, batches: 0, orders: 0, paidOrders: 0, deliveries: 0, equipBought: 0, homies: 0, sold: {} },
     profile: null, hist: { m: {}, long: [] }, ui: { receipts: true }, pendingFriend: null,
     lastActive: Date.now(), created: Date.now(),
   };
 }
 function fillDefaults() {
   const d = newState();
-  for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks']) if (S[k] === undefined) S[k] = d[k];
+  for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks', 'warehouse']) if (S[k] === undefined) S[k] = d[k];
   if (S.citySeed === undefined) S.citySeed = 0;   // older saves keep the original layout
-  if (!S.cafe.look) S.cafe.look = d.cafe.look;
+  for (const c of S.cafes) { if (!c.look) c.look = d.cafes[0].look; if (!c.supply) c.supply = { src: 'automat', auto: true, order: null }; }
+  if (S.stats.homies === undefined) S.stats.homies = 0;
 }
 function newRoastery(plot) {
   return {
     plot, equip: { roaster: 0, storage: 0, cooling: 0, van: 0, lab: 0 },
     green: { house: 50 }, roasted: 0, roastedQ: 2, prog: 0, flame: 'medium',
     blend: { parts: { house: 100 }, roast: 4 }, autoBuy: true,
-    van: { st: 'toRoastery', pos: 0, load: 0, q: 2, timer: 0, dir: 1 },
+    van: { st: 'home', pos: 0, load: 0, q: 2, timer: 0, dir: 1, target: null },
   };
 }
+function newWarehouse(plot) {
+  return { plot, stock: 0, q: 2, src: 'automat', auto: true, order: null, van: { st: 'home', pos: 0, load: 0, q: 2, timer: 0, dir: 1, target: null } };
+}
 let S;
-try { S = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { S = null; }
-if (!S || S.v !== 4) S = newState();
-['beanies-save-v1', 'beanies-save-v2', 'beanies-save-v3'].forEach(k => localStorage.removeItem(k));
+try { S = JSON.parse(localStorage.getItem(SAVE_KEY)) || JSON.parse(localStorage.getItem('beanies-save-v4')); } catch (e) { S = null; }
+if (S && S.v === 4) {   // migrate one café → café network
+  S.cafes = [{ ...S.cafe, plot: null, supply: S.supply }]; delete S.cafe; delete S.supply;
+  if (S.roastery) S.roastery.van = { st: 'home', pos: 0, load: 0, q: 2, timer: 0, dir: 1, target: null };
+  S.v = 5;
+}
+if (!S || S.v !== 5) S = newState();
+['beanies-save-v1', 'beanies-save-v2', 'beanies-save-v3', 'beanies-save-v4'].forEach(k => localStorage.removeItem(k));
 fillDefaults();
 applyLayout();
-let RROUTE = S.roastery ? roasteryRoute(S.roastery.plot) : null;
 
 function save() {
   S.lastActive = Date.now();
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {}
 }
 
+// ---------- current café (panels and per-café simulation work on C()) ----------
+let CC = 0;
+const C = () => S.cafes[CC] || S.cafes[0];
+function cafePos(c) {
+  if (c.plot === null || c.plot === undefined) return LAYOUT.cafe;
+  const p = plotCenter(c.plot); return { x: p.x, y: p.y, door: [p.x, 180 + 180 * PLOTS[c.plot][1]] };
+}
+const plotDoor = k => [90 + 180 * PLOTS[k][0], 180 + 180 * PLOTS[k][1]];
+const plotUsed = k => S.parks.includes(k) || (S.roastery && S.roastery.plot === k) || (S.warehouse && S.warehouse.plot === k) || S.cafes.some(c => c.plot === k);
+const routeCache = {};
+function routeKey(a, b) { return a.join(',') + '>' + b.join(','); }
+function routeBetween(a, b) {        // automatic street route between two doors
+  const k = routeKey(a, b); if (routeCache[k]) return routeCache[k];
+  let pts;
+  if (Math.abs(a[1] - b[1]) < 1) pts = [a, b];
+  else {
+    let vx = Math.round(((a[0] + b[0]) / 2) / 180) * 180;
+    vx = Math.max(180, Math.min(1440, vx));
+    pts = [a, [vx, a[1]], [vx, b[1]], b];
+  }
+  return (routeCache[k] = makeRoute(pts));
+}
+const courierRoute = door => routeBetween([-200, door[1]], door);
+// targets the vans can drive to: café index or 'wh'
+const targetDoor = t => t === 'wh' ? plotDoor(S.warehouse.plot) : cafePos(S.cafes[t]).door;
+
 // ---------- derived values ----------
 const feat = f => S.feat.includes(f);
-const eq = k => S.cafe.equip[k];
-const hasStaff = id => S.cafe.staff.includes(id);
-const staffDefs = () => S.cafe.staff.map(id => STAFF.find(s => s.id === id));
-const repPct = () => Math.min(100, Math.round(S.cafe.rep / 1.17 * 100));
-const shelfCap = () => STORAGE_CAP[eq('storage')];
-const staffMax = () => 1 + eq('seats');
-const wages = () => staffDefs().reduce((a, s) => a + s.wage, 0);
-const rentCost = () => 1.0 + 0.4 * eq('seats');
-const costPerSec = () => rentCost() + wages() + (S.roastery ? ROASTERY_UPKEEP : 0);
-const serviceCap = () => (OWNER_SKILL + staffDefs().reduce((a, s) => a + s.skill, 0)) * MACHINE_F[eq('espresso')];
+const eq = (k, c = C()) => c.equip[k];
+const hasStaff = (id, c = C()) => c.staff.includes(id);
+const staffDefs = (c = C()) => c.staff.map(id => STAFF.find(s => s.id === id));
+const repPct = (c = C()) => Math.min(100, Math.round(c.rep / 1.17 * 100));
+const chainRep = () => Math.max(...S.cafes.map(c => repPct(c)));
+const shelfCap = (c = C()) => STORAGE_CAP[c.equip.storage];
+const staffMax = (c = C()) => 1 + c.equip.seats;
+const wages = (c = C()) => staffDefs(c).reduce((a, s) => a + s.wage, 0);
+const rentCost = (c = C()) => 1.0 + 0.4 * c.equip.seats;
+const costPerSec = () => S.cafes.reduce((a, c) => a + rentCost(c) + wages(c), 0) + (S.roastery ? ROASTERY_UPKEEP : 0) + (S.warehouse ? WH_UPKEEP : 0);
+const serviceCap = (c = C()) => (OWNER_SKILL + staffDefs(c).reduce((a, s) => a + s.skill, 0)) * MACHINE_F[c.equip.espresso];
 const curEvent = () => S.event ? EVENTS.find(e => e.id === S.event.id) : null;
 const beanMod = () => (curEvent() && curEvent().beanMod) || 1;
-const supplierOpen = sp => repPct() >= sp.rep;
-const drinkAvailable = id => {
+const supplierOpen = sp => chainRep() >= sp.rep;
+const drinkAvailable = (id, c = C()) => {
   if (id === 'espresso') return true;
   if (id === 'americano') return feat('menu');
-  const d = DRINKS[id]; return !!d.needs && eq(d.needs) >= (d.needLvl || 1);
+  const d = DRINKS[id]; return !!d.needs && c.equip[d.needs] >= (d.needLvl || 1);
 };
-const menuCount = () => Object.entries(S.cafe.menu).filter(([k, m]) => m.on && drinkAvailable(k)).length;
-const menuSlots = () => 3 + eq('seats');
-const serveQ = () => Math.min(5, S.cafe.q + GRINDER_Q[eq('grinder')] + 0.1 * eq('espresso') + (hasStaff('barbora') ? 0.15 : 0));
+const menuCount = (c = C()) => Object.entries(c.menu).filter(([k, m]) => m.on && drinkAvailable(k, c)).length;
+const menuSlots = (c = C()) => 3 + c.equip.seats;
+const serveQ = (c = C()) => Math.min(5, c.q + GRINDER_Q[c.equip.grinder] + 0.1 * c.equip.espresso + (staffDefs(c).some(x => x.perk === 'quality') ? 0.15 : 0));
 const companyValue = () => Math.max(0, S.money) + S.stats.invested * 0.5;
-const G = { menuCount, companyValue, serveQ };
-let locCache = null, locKey = '';
-const LOC = () => { const k = S.citySeed + ':' + S.parks.join(','); if (k !== locKey) { locKey = k; locCache = locationInfo(LAYOUT, S.parks); } return locCache; };
+const G = { menuCount: () => Math.max(...S.cafes.map(c => menuCount(c))), companyValue, serveQ: () => Math.max(...S.cafes.map(c => serveQ(c))) };
+const locCache = {};
+const LOC = (c = C()) => {
+  const k = S.citySeed + ':' + (c.plot ?? 'main') + ':' + S.parks.join(',');
+  if (!locCache[k]) locCache[k] = locationInfo(cafePos(c), S.parks);
+  return locCache[k];
+};
+const segCache = {};
+const SEG = (c = C()) => {
+  const k = S.citySeed + ':' + (c.plot ?? 'main') + ':' + S.parks.join(',');
+  if (!segCache[k]) segCache[k] = segmentMix(cafePos(c), S.parks);
+  return segCache[k];
+};
 // roastery
 const R = () => S.roastery;
 const rBatch = () => R_BATCH[R().equip.roaster];
 const rStore = () => R_STORE[R().equip.storage];
 const rRoastCap = () => 40 + 20 * R().equip.roaster;
-const originOpen = o => repPct() >= ORIGINS[o].rep && (!ORIGINS[o].lab || (R() && R().equip.lab >= ORIGINS[o].lab));
+const originOpen = o => chainRep() >= ORIGINS[o].rep && (!ORIGINS[o].lab || (R() && R().equip.lab >= ORIGINS[o].lab));
 const sackPrice = o => Math.round(ORIGINS[o].price * SACK * beanMod());
 const greenTotal = () => Object.values(R().green).reduce((a, b) => a + b, 0);
 
@@ -205,7 +267,7 @@ function blendName(b) {
 
 // ---------- events (visual hooks; muted while simulating offline) ----------
 let silent = false;
-const fx = { sale() {}, lost() {}, delivered() {}, warn() {}, batch() {}, event() {}, courier() {} };
+const fx = { sale() {}, lost() {}, delivered() {}, warn() {}, batch() {}, event() {}, courier() {}, homies() {} };
 
 // ---------- daily tasks ----------
 const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
@@ -213,7 +275,7 @@ function ensureDaily() {
   const k = todayKey();
   if (S.daily && S.daily.date === k) return;
   let h = 0; for (const c of k) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const pool = DAILY_POOL.filter(t => (!t.needsMilk || eq('milk') > 0) && (!t.needsRoastery || S.roastery)), tasks = [];
+  const pool = DAILY_POOL.filter(t => (!t.needsMilk || S.cafes.some(c => c.equip.milk > 0)) && (!t.needsRoastery || S.roastery)), tasks = [];
   while (tasks.length < 3 && pool.length) {
     h = (h * 1103515245 + 12345) >>> 0;
     const t = pool.splice(h % pool.length, 1)[0];
@@ -225,16 +287,20 @@ const dailyProgress = t => Math.min(1, ((S.stats[t.k] || 0) - (S.daily.base[t.k]
 
 // ---------- simulation ----------
 function mixQ(aN, aQ, bN, bQ) { return (aN + bN) > 0 ? (aN * aQ + bN * bQ) / (aN + bN) : bQ; }
-function placeOrder(id, auto) {
+// order from a supplier for a café (holder = café) or the warehouse (holder = S.warehouse)
+function placeOrder(id, auto, holder) {
+  holder = holder || C();
+  const isWh = holder === S.warehouse, sup = isWh ? holder : holder.supply;
   const sp = SUPPLIERS.find(x => x.id === id);
-  if (!sp || S.supply.order) return 'busy';
+  if (!sp || sup.order) return 'busy';
   if (!supplierOpen(sp)) return 'locked';
-  const qty = Math.floor(shelfCap() - S.cafe.shelf);
+  const qty = Math.floor(isWh ? WH_CAP - holder.stock : shelfCap(holder) - holder.shelf);
   if (qty < 4) return 'full';
-  const cost = Math.round(qty * sp.price * beanMod() + sp.fee);
+  const bulk = isWh ? 0.85 : 1;
+  const cost = Math.round(qty * sp.price * beanMod() * bulk + sp.fee);
   if (S.money < cost) return 'money';
   S.money -= cost; S.stats.orders++; if (sp.price > 0) S.stats.paidOrders++;
-  S.supply.order = { sup: id, qty, q: sp.q, pos: 0, st: 'in', timer: 0 };
+  sup.order = { sup: id, qty, q: sp.q, pos: 0, st: 'in', timer: 0 };
   if (!auto && !silent) toast(`ORDERED ${qty} PORTIONS FROM ${sp.name.toUpperCase()} · ${fmt(cost)} KČ`);
   return 'ok';
 }
@@ -245,32 +311,78 @@ function buySack(o, auto) {
   if (!auto && !silent) toast(`BOUGHT A SACK OF ${ORIGINS[o].name.toUpperCase()} · ${fmt(price)} KČ`);
   return true;
 }
-function priceAttr(d, m) { const fair = d.fair * (hasStaff('tomas') ? 1.1 : 1); return Math.min(2.5, Math.max(0.04, Math.pow(fair / m.price, 2.2))); }
-function menuWeights() {
-  const ev = curEvent(), out = [];
-  for (const [id, m] of Object.entries(S.cafe.menu)) {
-    if (!m.on || !drinkAvailable(id)) continue;
-    const d = DRINKS[id];
-    out.push([id, d.pop * priceAttr(d, m) * (ev && ev.drink ? ev.drink(d) : 1) * weatherDrink(d)]);
+function priceAttr(d, m, elast = 2.2, c = C()) { const fair = d.fair * (staffDefs(c).some(x => x.perk === 'art') ? 1.1 : 1); return Math.min(2.5, Math.max(0.04, Math.pow(fair / m.price, elast))); }
+function menuWeights(seg, c = C()) {
+  const ev = curEvent(), out = [], S_ = seg ? SEGMENTS[seg] : null;
+  for (const [id, m] of Object.entries(c.menu)) {
+    if (!m.on || !drinkAvailable(id, c)) continue;
+    const d = DRINKS[id], pref = S_ ? (S_.pref[id] ?? 1) : d.pop;
+    out.push([id, pref * priceAttr(d, m, S_ ? S_.elast : 2.2, c) * (ev && ev.drink ? ev.drink(d) : 1) * weatherDrink(d)]);
   }
   return out;
 }
-function rawDemand() {
-  const ws = menuWeights(); if (!ws.length) return 0;
-  const sumW = ws.reduce((a, [, w]) => a + w, 0), sumPop = ws.reduce((a, [id]) => a + DRINKS[id].pop, 0);
-  const priceF = Math.pow(Math.min(1.8, Math.max(0.1, sumW / sumPop)), 0.8);
-  const variety = Math.min(1.7, 0.7 + 0.12 * ws.length);
-  const qf = 0.55 + 0.15 * serveQ();
+// how strongly each customer type wants to come right now (before café size/quality)
+function segmentRates(c = C()) {
+  const mix = SEG(c), out = {};
+  for (const [k, S_] of Object.entries(SEGMENTS)) {
+    const ws = menuWeights(k, c); if (!ws.length) { out[k] = 0; continue; }
+    const sumW = ws.reduce((a, [, w]) => a + w, 0), sumP = ws.reduce((a, [id]) => a + (S_.pref[id] ?? 1), 0);
+    let r = mix[k] * S_.vol * Math.pow(Math.min(1.8, Math.max(0.05, sumW / sumP)), 0.8);
+    if (S_.likes === 'decor') r *= 1 + 0.12 * c.equip.decor + 0.06 * c.equip.music;
+    if (S_.likes === 'park') r *= 1 + 2 * LOC(c).demand;
+    if (k === 'homies') r *= 1 + 0.25 * (c.look.awning ? 1 : 0) + 0.1 * c.equip.decor;
+    out[k] = r;
+  }
+  return out;
+}
+function rawDemand(c = C()) {
+  const rates = segmentRates(c), total = Object.values(rates).reduce((a, b) => a + b, 0);
+  if (!total) return 0;
+  const n = menuCount(c), variety = Math.min(1.7, 0.7 + 0.12 * n);
+  const teens = (rates.teens || 0) / total;
+  const seatsF = SEATS_F[c.equip.seats] * (1 - 0.3 * teens);   // teens hog seats for hours
   const ev = curEvent();
-  return BASE_DEMAND * SEATS_F[eq('seats')] * variety * priceF * qf * S.cafe.rep * (1 + 0.05 * eq('music')) * (ev ? ev.demand : 1) * (1 + LOC().demand) * weatherDemand();
+  return BASE_DEMAND * seatsF * variety * total * (0.55 + 0.15 * serveQ(c)) * c.rep * (1 + 0.05 * c.equip.music) * (ev ? ev.demand : 1) * (1 + LOC(c).demand) * weatherDemand();
 }
-const salesRate = () => Math.min(rawDemand(), serviceCap());
-function pickDrink() {
-  const ws = menuWeights(); let r = Math.random() * ws.reduce((a, [, w]) => a + w, 0);
-  for (const [id, w] of ws) { r -= w; if (r <= 0) return id; }
-  return ws.length ? ws[ws.length - 1][0] : null;
+const salesRate = (c = C()) => Math.min(rawDemand(c), serviceCap(c));
+function pickSale(c = C()) {
+  const rates = segmentRates(c); let r = Math.random() * Object.values(rates).reduce((a, b) => a + b, 0), seg = 'students';
+  for (const [k, v] of Object.entries(rates)) { r -= v; if (r <= 0) { seg = k; break; } }
+  const ws = menuWeights(seg, c); let q = Math.random() * ws.reduce((a, [, w]) => a + w, 0);
+  for (const [id, w] of ws) { q -= w; if (q <= 0) return [id, seg]; }
+  return ws.length ? [ws[ws.length - 1][0], seg] : [null, seg];
 }
-
+function deliverTo(t, amount, q) {
+  if (t === 'wh') { const w = S.warehouse, put = Math.min(amount, WH_CAP - w.stock); w.q = mixQ(w.stock, w.q, put, q); w.stock += put; return put; }
+  const c = S.cafes[t], put = Math.min(amount, shelfCap(c) - c.shelf);
+  c.q = mixQ(c.shelf, c.q, put, q); c.shelf += put; S.stats.deliveries++;
+  if (!silent) { const p = cafePos(c); fx.delivered(put, p); }
+  return put;
+}
+// a van that shuttles from a home base to targets; pick(): next target or null; take(max): load from base
+function tickVan(v, homeDoor, speed, cap, pick, available, take, dt) {
+  const route = v.target !== null && v.target !== undefined ? routeBetween(homeDoor, targetDoor(v.target)) : null;
+  switch (v.st) {
+    case 'home': {
+      v.timer += dt;
+      if (v.timer < 1.5) break;
+      const t = pick(); if (t === null) break;
+      const need = t === 'wh' ? WH_CAP - S.warehouse.stock : shelfCap(S.cafes[t]) - S.cafes[t].shelf;
+      const amt = Math.min(cap, need, available());
+      if (amt >= Math.min(6, need) && amt > 0) { const q = take(amt); v.load = amt; v.q = q; v.target = t; v.pos = 0; v.st = 'out'; }
+      break;
+    }
+    case 'out': v.dir = 1; v.pos += speed * dt; if (v.pos >= route.len) { v.pos = route.len; v.st = 'drop'; v.timer = 0; } break;
+    case 'drop': v.timer += dt; if (v.timer > 1.5) { v.load -= deliverTo(v.target, v.load, v.q); v.st = 'back'; } break;
+    case 'back': v.dir = -1; v.pos -= speed * dt; if (v.pos <= 0) { v.pos = 0; v.st = 'home'; v.timer = 0; if (v.load > 0) { /* leftover stays on the van */ } } break;
+    default: v.st = 'home'; v.timer = 0;
+  }
+}
+function neediest(src) {   // café index with source `src` and the emptiest shelf (below 60%)
+  let best = null, bf = 0.6;
+  S.cafes.forEach((c, i) => { if (c.supply.src === src) { const f = c.shelf / shelfCap(c); if (f < bf) { bf = f; best = i; } } });
+  return best;
+}
 function tickRoastery(dt) {
   const r = R(); if (!r) return;
   const batch = rBatch(), F = FLAMES[r.flame], parts = blendParts(r.blend);
@@ -286,91 +398,77 @@ function tickRoastery(dt) {
       if (!silent) fx.batch(batch);
     }
   } else if (!enough && !silent) fx.warn('green');
-  // own van only drives when SGØK is supplied from the roastery
-  const v = r.van, sp = VAN_SPEED[r.equip.van], cap = VAN_CAP[r.equip.van];
-  const need = S.supply.src === 'roastery' ? shelfCap() - S.cafe.shelf : 0;
-  switch (v.st) {
-    case 'toRoastery': v.pos += sp * dt; v.dir = 1; if (v.pos >= RROUTE.len) { v.pos = RROUTE.len; v.st = 'atRoastery'; v.timer = 0; } break;
-    case 'atRoastery': {
-      v.timer += dt;
-      const want = Math.min(cap - v.load, Math.max(0, need - v.load));
-      if (v.timer > 1.5 && want > 0 && (r.roasted >= want || (r.roasted > 0 && v.timer > 8))) {
-        const take = Math.min(want, r.roasted);
-        v.q = mixQ(v.load, v.q, take, r.roastedQ); v.load += take; r.roasted -= take; v.st = 'toCafe';
-      } else if (v.load > 0 && want <= 0 && v.timer > 1.5 && need > 0) v.st = 'toCafe';
-      break;
+  tickVan(r.van, plotDoor(r.plot), VAN_SPEED[r.equip.van], VAN_CAP[r.equip.van],
+    () => (S.warehouse && S.warehouse.src === 'roastery' && S.warehouse.stock < WH_CAP * 0.7) ? 'wh' : neediest('roastery'),
+    () => Math.floor(r.roasted), amt => { r.roasted -= amt; return r.roastedQ; }, dt);
+}
+function tickWarehouse(dt) {
+  const w = S.warehouse; if (!w) return;
+  if (w.src !== 'roastery' && w.auto && !w.order && w.stock < WH_CAP * 0.5) placeOrder(w.src, true, w);
+  const o = w.order;
+  if (o) {
+    const route = courierRoute(plotDoor(w.plot));
+    if (o.st === 'in') { o.pos += COURIER_SPEED * dt; if (o.pos >= route.len) { o.pos = route.len; o.st = 'unload'; o.timer = 0; } }
+    else if (o.st === 'unload') { o.timer += dt; if (o.timer > 1.5) { deliverTo('wh', o.qty, o.q); o.st = 'out'; } }
+    else { o.pos -= COURIER_SPEED * dt; if (o.pos <= 0) w.order = null; }
+  }
+  tickVan(w.van, plotDoor(w.plot), WH_VAN_SPEED, WH_VAN_CAP, () => neediest('warehouse'),
+    () => Math.floor(w.stock), amt => { w.stock -= amt; return w.q; }, dt);
+}
+function tickCafe(dt) {
+  const c = C(), ev = curEvent(), sup = c.supply;
+  if (SUPPLIERS.some(s => s.id === sup.src) && sup.auto && !sup.order && c.shelf < shelfCap(c) * 0.4) {
+    const res = placeOrder(sup.src, true, c);
+    if (res === 'money' && sup.src !== 'automat') { placeOrder('automat', true, c); if (!silent) fx.warn('money'); }
+  }
+  const o = sup.order;
+  if (o) {
+    const route = courierRoute(cafePos(c).door);
+    if (o.st === 'in') { o.pos += COURIER_SPEED * dt; if (o.pos >= route.len) { o.pos = route.len; o.st = 'unload'; o.timer = 0; } }
+    else if (o.st === 'unload') { o.timer += dt; if (o.timer > 1.5) { deliverTo(CC, o.qty, o.q); o.st = 'out'; } }
+    else { o.pos -= COURIER_SPEED * dt; if (o.pos <= 0) sup.order = null; }
+  }
+  const repTarget = Math.max(0.4, Math.min(1.4, 0.45 + 0.15 * serveQ(c) + 0.05 * c.equip.decor + 0.04 * c.equip.music + (staffDefs(c).some(x => x.perk === 'rep') ? 0.05 : 0) + LOC(c).rep));
+  c.rep += (repTarget - c.rep) * Math.min(1, 0.004 * dt);
+  c.acc += salesRate(c) * dt;
+  let guard = 0;
+  while (c.acc >= 1 && guard++ < 50) {
+    c.acc -= 1;
+    const [id, seg] = pickSale(c); if (!id) break;
+    const d = DRINKS[id], m = c.menu[id];
+    if (c.shelf >= d.shots) {
+      c.shelf -= d.shots;
+      const extra = d.extra * (ev && ev.milkCost && d.tags.includes('milk') ? ev.milkCost : 1);
+      const tip = seg === 'homies' ? Math.round(m.price * SEGMENTS.homies.tip) : 0;
+      S.money += m.price + tip - extra;
+      S.stats.cups++; S.stats.earned += m.price + tip; S.stats.sold[id] = (S.stats.sold[id] || 0) + 1;
+      if (d.tags.includes('milk')) S.stats.milk++;
+      if (tip) S.stats.homies++;
+      if (!silent) fx.sale(m.price, id, seg, tip);
+    } else {
+      c.rep = Math.max(0.4, c.rep - 0.01);
+      if (!silent) { fx.lost(); fx.warn('shelf'); }
     }
-    case 'toCafe': v.pos -= sp * dt; v.dir = -1; if (v.pos <= 0) { v.pos = 0; v.st = 'atCafe'; v.timer = 0; } break;
-    case 'atCafe':
-      v.timer += dt;
-      if (v.timer > 1.5) {
-        const put = Math.min(v.load, shelfCap() - S.cafe.shelf);
-        if (put > 0) { S.cafe.q = mixQ(S.cafe.shelf, S.cafe.q, put, v.q); S.cafe.shelf += put; v.load -= put; S.stats.deliveries++; if (!silent) fx.delivered(put); }
-        if (v.load <= 0 || v.timer > 6) v.st = 'toRoastery';
-      }
-      break;
   }
 }
-
 function tick(dt) {
   S.t += dt;
   S.money -= costPerSec() * dt;
-
   // events (only while actively playing)
   if (!silent && feat('events')) {
     if (S.event && S.t >= S.event.end) { S.event = null; S.nextEvent = S.t + 240 + Math.random() * 300; }
     if (!S.event && S.t >= S.nextEvent) {
       const E = EVENTS[Math.floor(Math.random() * EVENTS.length)];
       S.event = { id: E.id, end: S.t + E.dur };
-      if (E.critic) S.cafe.rep = Math.max(0.4, Math.min(1.4, S.cafe.rep + (serveQ() - 3) * 0.1));
+      if (E.critic) for (const c of S.cafes) c.rep = Math.max(0.4, Math.min(1.4, c.rep + (serveQ(c) - 3) * 0.1));
       fx.event(E);
     }
   } else if (S.event && S.t >= S.event.end) S.event = null;
-
-  // supplier courier
-  const sup = S.supply;
-  if (sup.src !== 'roastery' && sup.auto && !sup.order && S.cafe.shelf < shelfCap() * 0.4) {
-    const res = placeOrder(sup.src, true);
-    if (res === 'money' && sup.src !== 'automat') { placeOrder('automat', true); if (!silent) fx.warn('money'); }
-  }
-  const o = sup.order;
-  if (o) {
-    if (o.st === 'in') { o.pos += COURIER_SPEED * dt; if (o.pos >= COURIER_ROUTE.len) { o.pos = COURIER_ROUTE.len; o.st = 'unload'; o.timer = 0; } }
-    else if (o.st === 'unload') {
-      o.timer += dt;
-      if (o.timer > 1.5) {
-        const put = Math.min(o.qty, shelfCap() - S.cafe.shelf);
-        S.cafe.q = mixQ(S.cafe.shelf, S.cafe.q, put, o.q); S.cafe.shelf += put; S.stats.deliveries++;
-        if (!silent) fx.delivered(put);
-        o.st = 'out';
-      }
-    } else { o.pos -= COURIER_SPEED * dt; if (o.pos <= 0) sup.order = null; }
-  }
-
   tickRoastery(dt);
-
-  // café
-  const c = S.cafe, ev = curEvent();
-  const repTarget = Math.max(0.4, Math.min(1.4, 0.45 + 0.15 * serveQ() + 0.05 * eq('decor') + 0.04 * eq('music') + (hasStaff('anicka') ? 0.05 : 0) + LOC().rep));
-  c.rep += (repTarget - c.rep) * Math.min(1, 0.004 * dt);
-  c.acc += salesRate() * dt;
-  let guard = 0;
-  while (c.acc >= 1 && guard++ < 50) {
-    c.acc -= 1;
-    const id = pickDrink(); if (!id) break;
-    const d = DRINKS[id], m = c.menu[id];
-    if (c.shelf >= d.shots) {
-      c.shelf -= d.shots;
-      const extra = d.extra * (ev && ev.milkCost && d.tags.includes('milk') ? ev.milkCost : 1);
-      S.money += m.price - extra;
-      S.stats.cups++; S.stats.earned += m.price; S.stats.sold[id] = (S.stats.sold[id] || 0) + 1;
-      if (d.tags.includes('milk')) S.stats.milk++;
-      if (!silent) fx.sale(m.price, id);
-    } else {
-      c.rep = Math.max(0.4, c.rep - 0.01);
-      if (!silent) { fx.lost(); fx.warn('shelf'); }
-    }
-  }
+  tickWarehouse(dt);
+  const keep = CC;
+  for (let i = 0; i < S.cafes.length; i++) { CC = i; tickCafe(dt); }
+  CC = keep;
 }
 
 function catchUp(realSeconds) {
@@ -569,8 +667,9 @@ function fitCamera() {
   if (h < 760) { h = 760; w = h * ar; }
   if (ar < 1) { w = 860; h = w / ar; }
   cam.w = w; cam.h = h;
-  cam.x = (CAFE.x + 820) / 2 - w / 2;
-  cam.y = (CAFE.y + 560) / 2 - h / 2;
+  const c0 = LAYOUT.cafe;
+  cam.x = (c0.x + 820) / 2 - w / 2;
+  cam.y = (c0.y + 560) / 2 - h / 2;
   clampCam();
 }
 function clampCam() {
@@ -630,11 +729,12 @@ cv.addEventListener('wheel', e => {
 function mapTap(sx, sy) {
   if (VIEW) return;
   const p = toWorld(sx, sy);
-  if (Math.hypot(p.x - CAFE.x, p.y - CAFE.y) < 80) return openPanel('cafe');
+  for (let i = 0; i < S.cafes.length; i++) { const cp = cafePos(S.cafes[i]); if (Math.hypot(p.x - cp.x, p.y - cp.y) < 80) return openPanel('cafe', null, false, i); }
   for (let k = 0; k < PLOTS.length; k++) {
     const [i, j] = PLOTS[k];
     if (p.x > blockX(i) - 10 && p.x < blockX(i) + B + 10 && p.y > blockY(j) - 30 && p.y < blockY(j) + B + 10) {
       if (R() && R().plot === k) return openPanel('roastery');
+      if (S.warehouse && S.warehouse.plot === k) return openPanel('warehouse');
       return openPanel('plot', 'plot', false, k);
     }
   }
@@ -645,6 +745,7 @@ addEventListener('resize', () => { const cx = cam.x + cam.w / 2, cy = cam.y + ca
 // ---------- visual effects ----------
 const walkers = [], floaters = [], puffs = [];
 function spawnWalker(lost) {
+  const CAFE = cafePos(C());
   if (walkers.length > 30) return;
   const side = Math.random() < .5 ? -1 : 1, dist = 80 + Math.random() * 200;
   const path = lost
@@ -654,15 +755,17 @@ function spawnWalker(lost) {
 }
 function floatText(x, y, txt, color) { if (floaters.length < 12) floaters.push({ x, y, txt, color, t: 0 }); }
 function puff(x, y, color, size) { if (puffs.length < 40) puffs.push({ x, y, color, size, t: 0, vx: (Math.random() - .5) * 10 }); }
-let lastSaleFloat = 0;
+let lastSaleFloat = 0, lastHomies = 0;
 const warnCool = { shelf: 0, green: 0, money: 0 };
-fx.sale = (price, id) => {
-  spawnWalker(false); histSale(price); addReceipt(id, price);
+fx.sale = (price, id, seg, tip) => {
+  spawnWalker(false); histSale(price + (tip || 0)); addReceipt(id, price, seg, tip);
   const now = performance.now();
-  if (now - lastSaleFloat > 500) { floatText(CAFE.x, CAFE.y - 62, `+${price}`, '#e8c690'); lastSaleFloat = now; }
+  const cp = cafePos(C());
+  if (seg === 'homies') { floatText(cp.x, cp.y - 80, `😎 +${price + tip}`, '#f3c45a'); if (performance.now() - lastHomies > 30000) { lastHomies = performance.now(); toast(`😎 THE HOMIES STOPPED BY ${C().name.toUpperCase()} · +${tip} KČ TIP`); } }
+  else if (now - lastSaleFloat > 500) { floatText(cp.x, cp.y - 62, `+${price}`, '#e8c690'); lastSaleFloat = now; }
 };
 fx.lost = () => spawnWalker(true);
-fx.delivered = n => floatText(CAFE.x - 60, CAFE.y + 80, `+${n} ☕`, '#f6ecd9');
+fx.delivered = (n, p) => { p = p || cafePos(C()); floatText(p.x - 60, p.y + 80, `+${n} ☕`, '#f6ecd9'); };
 fx.batch = n => { const c = plotCenter(R().plot); floatText(c.x, c.y - 70, `+${n}`, '#f6ecd9'); for (let k = 0; k < 5; k++) puff(c.x + (Math.random() - .5) * 40, c.y - 50, '#d9c3a0', 7 + Math.random() * 7); };
 fx.event = E => toast(`${E.icon} ${E.name.toUpperCase()} · ${E.desc.toUpperCase()}`);
 fx.warn = kind => {
@@ -670,7 +773,7 @@ fx.warn = kind => {
   const now = Date.now();
   if (now - warnCool[kind] < 45000) return;
   warnCool[kind] = now;
-  if (kind === 'shelf') toast(`${S.cafe.name} RAN OUT OF COFFEE · CUSTOMERS ARE LEAVING`, true);
+  if (kind === 'shelf') toast(`${C().name} RAN OUT OF COFFEE · CUSTOMERS ARE LEAVING`, true);
   if (kind === 'money') toast('NOT ENOUGH MONEY FOR YOUR SUPPLIER · THE FREE AUTOMAT BLEND IS COMING INSTEAD', true);
   if (kind === 'green') toast(R().autoBuy ? 'NOT ENOUGH MONEY FOR GREEN BEANS · THE ROASTER IS IDLE' : 'THE ROASTER IS OUT OF GREEN BEANS · BUY A SACK', true);
 };
@@ -692,7 +795,8 @@ function closePanel() { panel.classList.add('hidden'); panelKind = null; panelUp
 function refreshPanel() { if (panelKind) openPanel(panelKind, panelTab, true, panelArg); }
 function openPanel(kind, tab, keepScroll, arg) {
   const scroll = keepScroll ? panel.scrollTop : 0;
-  if (arg !== undefined) panelArg = arg;
+  if (arg !== undefined && arg !== null) panelArg = arg;
+  if (kind === 'cafe') { if (arg === undefined || arg === null) { if (panelKind !== 'cafe') panelArg = 0; } CC = panelArg; }
   panelKind = kind; panelTab = tab || { cafe: 'info', roastery: 'roast', goals: 'goals', plot: 'plot', stats: 'stats', board: 'friends' }[kind];
   if (kind !== 'roastery' || panelTab !== 'blend') draft = null;
   const Bd = BUILD[kind];
@@ -711,7 +815,7 @@ const barK = (k, f) => { const n = panel.querySelector(`[data-k="${k}"]`); if (n
 const cafeIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#3a312a" stroke="#d9a95b" stroke-width="3"/><path d="M15 21h18v8a9 9 0 0 1-18 0z" fill="#f6ecd9"/></svg>`;
 const roastIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#a35b27"/><circle cx="26" cy="26" r="15" fill="#f6ecd9"/><ellipse cx="26" cy="26" rx="5" ry="7" fill="#2b241f"/></svg>`;
 const plotIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#5a5149"/><circle cx="26" cy="26" r="14" fill="none" stroke="#cbbda6" stroke-width="3" stroke-dasharray="6 5"/><path d="M21 26h10M26 21v10" stroke="#cbbda6" stroke-width="3" stroke-linecap="round"/></svg>`;
-const curSource = () => S.supply.src === 'roastery' ? { name: 'Your roastery', q: R() ? R().roastedQ : 2, price: 0 } : SUPPLIERS.find(s => s.id === S.supply.src);
+const curSource = () => C().supply.src === 'roastery' ? { name: 'Your roastery', q: R() ? R().roastedQ : 2, price: 0 } : C().supply.src === 'warehouse' ? { name: 'Your warehouse', q: S.warehouse ? S.warehouse.q : 2, price: 0 } : SUPPLIERS.find(s => s.id === C().supply.src);
 
 const BUILD = {};
 // --- café ---
@@ -724,15 +828,20 @@ BUILD.cafe = {
     if (feat('staff')) t.push(['staff', 'STAFF']);
     if (feat('equipment')) t.push(['look', 'LOOK']);
     if (!t.some(x => x[0] === panelTab)) panelTab = 'info';
-    return head(cafeIcon, S.cafe.name, 'VEVEŘÍ · OPEN NONSTOP') + tabs(t) + ({ info: cafeInfoHTML, menu: menuHTML, supply: supplyHTML, equip: equipHTML, staff: staffHTML, look: lookHTML }[panelTab])();
+    const sw = S.cafes.length > 1 ? `<div class="cafesw"><button data-sw="-1">‹</button><span>CAFÉ ${CC + 1} OF ${S.cafes.length}</span><button data-sw="1">›</button></div>` : '';
+    return head(cafeIcon, esc(C().name), 'OPEN NONSTOP · <span data-k="cpmTop"></span>') + sw + tabs(t) + ({ info: cafeInfoHTML, menu: menuHTML, supply: supplyHTML, equip: equipHTML, staff: staffHTML, look: lookHTML }[panelTab])();
   },
-  bind: () => ({ info: bindCafeInfo, menu: bindMenu, supply: bindSupply, equip: bindEquip, staff: bindStaff, look: bindLook }[panelTab])(),
+  bind: () => {
+    panel.querySelectorAll('[data-sw]').forEach(b => b.onclick = () => openPanel('cafe', panelTab, false, (CC + +b.dataset.sw + S.cafes.length) % S.cafes.length));
+    const inner = ({ info: bindCafeInfo, menu: bindMenu, supply: bindSupply, equip: bindEquip, staff: bindStaff, look: bindLook }[panelTab])();
+    return () => { setK('cpmTop', `${(salesRate() * 60).toFixed(1)} CUPS / MIN`); if (inner) inner(); };
+  },
 };
 function cafeInfoHTML() {
   return `${feat('menu') ? '' : `
     <div class="sec" data-k="priceBox"><div class="lbl"><span>Espresso price</span><span>fair ${DRINKS.espresso.fair} Kč</span></div>
       <div class="row"><div class="bar" style="flex:1;height:8px"><i data-k="attr-espresso"></i></div>
-      <div class="row" style="gap:6px"><button class="btn ghost" data-pb="-">−</button><span data-k="price-espresso" style="min-width:62px;text-align:center;font-size:16px">${S.cafe.menu.espresso.price} Kč</span><button class="btn ghost" data-pb="+">+</button></div></div></div>`}
+      <div class="row" style="gap:6px"><button class="btn ghost" data-pb="-">−</button><span data-k="price-espresso" style="min-width:62px;text-align:center;font-size:16px">${C().menu.espresso.price} Kč</span><button class="btn ghost" data-pb="+">+</button></div></div></div>`}
     <div class="sec" data-k="sourceBox"><div class="lbl"><span>Your coffee</span><span data-k="srcQ"></span></div>
       <div class="row"><b data-k="srcName" style="letter-spacing:.1em"></b><span data-k="srcPrice" style="font-size:12px;color:#6b6157"></span></div>
       <div class="hint" data-k="srcHint"></div></div>
@@ -742,22 +851,23 @@ function cafeInfoHTML() {
     <div class="sec two">
       <div><div class="lbl">Reputation</div><div class="big" data-k="rep"></div><div class="bar g"><i data-k="repBar"></i></div></div>
       <div><div class="lbl">Customers / min</div><div class="big" data-k="cpm"></div><div class="hint" data-k="cpmHint"></div></div></div>
+    <div class="sec"><div class="lbl"><span>Who comes here</span></div><div data-k="segs"></div></div>
     <div class="sec"><div class="lbl"><span>Location</span><span data-k="locTot"></span></div><div data-k="loc"></div></div>
     <div class="sec"><div class="lbl"><span>Brno right now</span><span data-k="wx"></span></div><div class="hint" data-k="wxHint"></div></div>
     <div class="sec"><div class="row"><span>Running costs</span><span data-k="costs"></span></div>
-      <div class="hint">Rent${S.cafe.staff.length ? ', wages' : ''}${S.roastery ? ' and roastery upkeep' : ''} are paid continuously.</div></div>`;
+      <div class="hint">Rent${C().staff.length ? ', wages' : ''}${S.roastery ? ' and roastery upkeep' : ''} are paid continuously.</div></div>`;
 }
 function bindCafeInfo() {
   panel.querySelectorAll('[data-pb]').forEach(b => b.onclick = () => {
-    const m = S.cafe.menu.espresso; m.price = Math.max(20, Math.min(250, m.price + (b.dataset.pb === '+' ? 5 : -5)));
+    const m = C().menu.espresso; m.price = Math.max(20, Math.min(250, m.price + (b.dataset.pb === '+' ? 5 : -5)));
     setK('price-espresso', `${m.price} Kč`); updateDrinkBars();
   });
   return () => {
-    const c = S.cafe, src = curSource();
+    const c = C(), src = curSource();
     updateDrinkBars();
     setK('srcName', src.name.toUpperCase()); setK('srcQ', beans(src.q));
-    setK('srcPrice', src.price ? `${src.price} Kč / portion` : S.supply.src === 'roastery' ? 'own roast' : 'free');
-    setK('srcHint', S.supply.src === 'automat' ? 'Free, but bad. Customers notice — it keeps your reputation low.' : S.supply.src === 'roastery' ? 'Delivered by your own van.' : SUPPLIERS.find(s => s.id === S.supply.src).desc);
+    setK('srcPrice', src.price ? `${src.price} Kč / portion` : ['roastery', 'warehouse'].includes(C().supply.src) ? 'your own' : 'free');
+    setK('srcHint', C().supply.src === 'automat' ? 'Free, but bad. Customers notice — it keeps your reputation low.' : C().supply.src === 'roastery' ? 'Delivered by your roastery van.' : C().supply.src === 'warehouse' ? 'Delivered from your warehouse.' : SUPPLIERS.find(s => s.id === C().supply.src).desc);
     setK('shelf', `${Math.floor(c.shelf)}<small style="font-size:16px;opacity:.6"> / ${shelfCap()}</small>`);
     barK('shelfBar', c.shelf / shelfCap());
     const sb = panel.querySelector('[data-k=shelfBar]'); if (sb) sb.parentElement.classList.toggle('r', c.shelf < 4);
@@ -767,6 +877,8 @@ function bindCafeInfo() {
     const raw = rawDemand(), cap = serviceCap();
     setK('cpmHint', raw > cap * 1.02 ? `<span style="color:#c96a4a">${(raw * 60).toFixed(1)} want coffee · you can serve ${(cap * 60).toFixed(1)}</span>` : `you could serve ${(cap * 60).toFixed(1)}`);
     setK('costs', `−${fmt(costPerSec() * 60)} Kč / min`);
+    const rates = segmentRates(), tot = Object.values(rates).reduce((a, b) => a + b, 0) || 1;
+    setK('segs', Object.entries(rates).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div style="padding:4px 0"><div class="row"><span>${SEGMENTS[k].icon} ${SEGMENTS[k].name}</span><span>${Math.round(v / tot * 100)}%</span></div><div class="bar" style="height:5px;margin-top:3px"><i style="width:${v / tot * 100}%"></i></div><small style="font-size:10.5px;color:#6b6157">${SEGMENTS[k].desc}</small></div>`).join(''));
     const loc = LOC();
     setK('locTot', `+${Math.round(loc.demand * 100)}% customers`);
     setK('loc', loc.out.length ? loc.out.map(([a, b]) => `<div class="row" style="padding:3px 0"><span>${a}</span><span>${b}</span></div>`).join('') : '<div class="hint">Nothing special nearby. Build a park on a free plot close to the café.</div>');
@@ -777,14 +889,14 @@ function bindCafeInfo() {
   };
 }
 function lookHTML() {
-  const L = S.cafe.look;
+  const L = C().look;
   return `<div class="sec"><div class="lbl">Colour</div><div class="swatches">${Object.entries(CAFE_COLORS).map(([k, c]) => `<button data-col="${k}" class="${L.color === k ? 'on' : ''}" style="background:${c}" aria-label="${k}"></button>`).join('')}</div></div>
     <div class="sec"><div class="lbl">Shape</div><div class="seg"><button data-shape="round" class="${L.shape === 'round' ? 'on' : ''}">ROUND</button><button data-shape="square" class="${L.shape === 'square' ? 'on' : ''}">SQUARE</button></div></div>
     <div class="sec"><div class="row"><span style="font-size:11px;letter-spacing:.16em;color:#6b6157">STRIPED AWNING</span><button class="toggle ${L.awning ? 'on' : ''}" data-k="awning"></button></div>
       <div class="hint">Friends can visit your city and see your café. Make it yours.</div></div>`;
 }
 function bindLook() {
-  const L = S.cafe.look;
+  const L = C().look;
   panel.querySelectorAll('[data-col]').forEach(b => b.onclick = () => { L.color = b.dataset.col; save(); refreshPanel(); });
   panel.querySelectorAll('[data-shape]').forEach(b => b.onclick = () => { L.shape = b.dataset.shape; save(); refreshPanel(); });
   panel.querySelector('[data-k=awning]').onclick = () => { L.awning = !L.awning; save(); refreshPanel(); };
@@ -795,7 +907,7 @@ function menuHTML() {
   const locked = Object.keys(DRINKS).filter(id => !drinkAvailable(id) && DRINKS[id].needs);
   return `<div class="sec"><div class="lbl"><span>Drinks on the menu</span><span data-k="slots"></span></div>
     ${ids.map(id => {
-      const d = DRINKS[id], m = S.cafe.menu[id] || (S.cafe.menu[id] = { on: false, price: d.fair });
+      const d = DRINKS[id], m = C().menu[id] || (C().menu[id] = { on: false, price: d.fair });
       return `<div class="drink ${m.on ? '' : 'off'}" data-drink="${id}">
         <button class="chk ${m.on ? 'on' : ''}" data-act="toggle" aria-label="On menu"></button>
         <div><b>${d.name}</b><small>${d.shots ? d.shots + (d.shots > 1 ? ' shots' : ' shot') : 'no coffee'} · costs ${d.extra} Kč · fair ${d.fair} Kč</small>
@@ -807,7 +919,7 @@ function menuHTML() {
 }
 function bindMenu() {
   panel.querySelectorAll('[data-drink]').forEach(row => {
-    const id = row.dataset.drink, m = S.cafe.menu[id];
+    const id = row.dataset.drink, m = C().menu[id];
     row.querySelector('[data-act=toggle]').onclick = () => {
       if (!m.on && menuCount() >= menuSlots()) { toast('THE MENU BOARD IS FULL · MORE SEATING = BIGGER MENU', true); return; }
       if (m.on && menuCount() <= 1) { toast('KEEP AT LEAST ONE DRINK ON THE MENU', true); return; }
@@ -820,7 +932,7 @@ function bindMenu() {
 }
 function updateDrinkBars() {
   for (const id of Object.keys(DRINKS)) {
-    const m = S.cafe.menu[id]; if (!m || !drinkAvailable(id)) continue;
+    const m = C().menu[id]; if (!m || !drinkAvailable(id)) continue;
     const a = priceAttr(DRINKS[id], m), n = panel.querySelector(`[data-k="attr-${id}"]`);
     if (!n) continue;
     n.style.width = Math.min(100, a / 2 * 100) + '%';
@@ -830,33 +942,35 @@ function updateDrinkBars() {
 function supplyHTML() {
   const rows = SUPPLIERS.map(sp => `<div class="rs ${supplierOpen(sp) ? '' : 'locked'}" data-sup="${sp.id}"><div><span class="cat">${sp.from}</span><b>${sp.name}</b>
       <small>${sp.desc}<br>${beans(sp.q)} · ${sp.price ? sp.price + ' Kč per portion + ' + sp.fee + ' Kč delivery' : 'free'}${supplierOpen(sp) ? '' : ` · <b style="display:inline;color:#8e2f22">needs ${sp.rep}% reputation</b>`}</small></div>
-      <div><button class="btn ${S.supply.src === sp.id ? 'ghost' : ''}" data-use="${sp.id}" ${supplierOpen(sp) && S.supply.src !== sp.id ? '' : 'disabled'}>${S.supply.src === sp.id ? 'IN USE ✓' : 'USE'}</button></div></div>`).join('');
+      <div><button class="btn ${C().supply.src === sp.id ? 'ghost' : ''}" data-use="${sp.id}" ${supplierOpen(sp) && C().supply.src !== sp.id ? '' : 'disabled'}>${C().supply.src === sp.id ? 'IN USE ✓' : 'USE'}</button></div></div>`).join('');
   const own = S.roastery ? `<div class="rs" data-sup="roastery"><div><span class="cat">Zábrdovice</span><b>Your roastery</b><small>Your own roast, delivered by your van.<br>${beans(R().roastedQ)}</small></div>
-      <div><button class="btn ${S.supply.src === 'roastery' ? 'ghost' : ''}" data-use="roastery" ${S.supply.src === 'roastery' ? 'disabled' : ''}>${S.supply.src === 'roastery' ? 'IN USE ✓' : 'USE'}</button></div></div>` : '';
+      <div><button class="btn ${C().supply.src === 'roastery' ? 'ghost' : ''}" data-use="roastery" ${C().supply.src === 'roastery' ? 'disabled' : ''}>${C().supply.src === 'roastery' ? 'IN USE ✓' : 'USE'}</button></div></div>` : '';
+  const whRow = S.warehouse ? `<div class="rs" data-sup="warehouse"><div><span class="cat">Your network</span><b>Your warehouse</b><small>The warehouse van keeps this café stocked.<br>${beans(S.warehouse.q)} · ${Math.floor(S.warehouse.stock)} in stock</small></div>
+      <div><button class="btn ${C().supply.src === 'warehouse' ? 'ghost' : ''}" data-use="warehouse" ${C().supply.src === 'warehouse' ? 'disabled' : ''}>${C().supply.src === 'warehouse' ? 'IN USE ✓' : 'USE'}</button></div></div>` : '';
   return `<div class="sec"><div class="lbl"><span>Delivery</span><span data-k="courier"></span></div>
-      ${S.supply.src === 'roastery' ? '<div class="hint">Your van keeps the shelf full automatically.</div>' : `<div class="row"><button class="btn" data-k="orderNow">Order now</button>
+      ${['roastery', 'warehouse'].includes(C().supply.src) ? '<div class="hint">Your own van keeps the shelf full automatically.</div>' : `<div class="row"><button class="btn" data-k="orderNow">Order now</button>
       <div class="row" style="gap:10px"><span style="font-size:11px;letter-spacing:.16em;color:#6b6157">AUTO-ORDER</span><button class="toggle" data-k="auto"></button></div></div>
       <div class="hint">Auto-order sends the courier when the shelf drops below 40%. If you can't afford your supplier, the free Automat Blend comes instead.</div>`}</div>
-    <div class="sec"><div class="lbl"><span>Suppliers</span><span>reputation ${repPct()}%</span></div>${own}${rows}
+    <div class="sec"><div class="lbl"><span>Suppliers</span><span>best reputation ${chainRep()}%</span></div>${whRow}${own}${rows}
       <div class="hint">Better coffee → better reputation → better suppliers will work with you.</div></div>`;
 }
 function bindSupply() {
-  panel.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { S.supply.src = b.dataset.use; if (b.dataset.use !== 'roastery' && !S.supply.order) placeOrder(b.dataset.use, true); toast(`COFFEE NOW FROM ${b.dataset.use === 'roastery' ? 'YOUR ROASTERY' : SUPPLIERS.find(s => s.id === b.dataset.use).name.toUpperCase()}`); save(); refreshPanel(); });
+  panel.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { C().supply.src = b.dataset.use; if (!['roastery', 'warehouse'].includes(b.dataset.use) && !C().supply.order) placeOrder(b.dataset.use, true); toast(`COFFEE NOW FROM ${b.dataset.use === 'roastery' ? 'YOUR ROASTERY' : b.dataset.use === 'warehouse' ? 'YOUR WAREHOUSE' : SUPPLIERS.find(s => s.id === b.dataset.use).name.toUpperCase()}`); save(); refreshPanel(); });
   const on = panel.querySelector('[data-k=orderNow]');
   if (on) on.onclick = () => {
-    const r = placeOrder(S.supply.src, false);
+    const r = placeOrder(C().supply.src, false);
     if (r !== 'ok') toast({ busy: 'THE COURIER IS ALREADY ON THE WAY', full: 'THE SHELF IS ALREADY FULL', money: 'NOT ENOUGH MONEY', locked: 'THIS SUPPLIER WON\'T SELL TO YOU YET' }[r], true);
   };
   const at = panel.querySelector('[data-k=auto]');
-  if (at) at.onclick = () => { S.supply.auto = !S.supply.auto; panelUpdate(); };
+  if (at) at.onclick = () => { C().supply.auto = !C().supply.auto; panelUpdate(); };
   return () => {
-    const o = S.supply.order;
-    setK('courier', o ? (o.st === 'in' ? 'COURIER ON THE WAY' : o.st === 'unload' ? 'UNLOADING' : 'COURIER LEAVING') : S.supply.src === 'roastery' ? 'OWN VAN' : 'NO DELIVERY RUNNING');
-    if (at) at.classList.toggle('on', S.supply.auto);
+    const o = C().supply.order;
+    setK('courier', o ? (o.st === 'in' ? 'COURIER ON THE WAY' : o.st === 'unload' ? 'UNLOADING' : 'COURIER LEAVING') : ['roastery', 'warehouse'].includes(C().supply.src) ? 'OWN VAN' : 'NO DELIVERY RUNNING');
+    if (at) at.classList.toggle('on', C().supply.auto);
   };
 }
 function equipHTML() {
-  return `<div class="sec"><div class="lbl"><span>Buy for ${S.cafe.name}</span></div>${Object.entries(EQUIP).map(([k, E]) => {
+  return `<div class="sec"><div class="lbl"><span>Buy for ${C().name}</span></div>${Object.entries(EQUIP).map(([k, E]) => {
     const lvl = eq(k), next = E.levels[lvl + 1];
     return `<div class="upg"><div><b>${E.name}</b><span>${E.levels[lvl].label}${next ? ` → <b style="display:inline;font-weight:600;letter-spacing:0;text-transform:none">${next.label}</b>` : ''}</span></div>
       ${next ? `<button class="btn" data-eq="${k}">${fmt(next.cost)} Kč</button>` : '<span style="font-size:11px;letter-spacing:.16em">MAX</span>'}</div>`;
@@ -866,14 +980,14 @@ function bindEquip() {
   panel.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => {
     const k = b.dataset.eq, next = EQUIP[k].levels[eq(k) + 1];
     if (!next || S.money < next.cost) return;
-    S.money -= next.cost; S.stats.invested += next.cost; S.stats.equipBought++; S.cafe.equip[k]++;
-    for (const id of Object.keys(DRINKS)) if (drinkAvailable(id) && !S.cafe.menu[id]) S.cafe.menu[id] = { on: menuCount() < menuSlots(), price: DRINKS[id].fair };
+    S.money -= next.cost; S.stats.invested += next.cost; S.stats.equipBought++; C().equip[k]++;
+    for (const id of Object.keys(DRINKS)) if (drinkAvailable(id) && !C().menu[id]) C().menu[id] = { on: menuCount() < menuSlots(), price: DRINKS[id].fair };
     toast(`BOUGHT · ${next.label.toUpperCase()}`); save(); refreshPanel();
   });
   return () => panel.querySelectorAll('[data-eq]').forEach(b => { const n = EQUIP[b.dataset.eq].levels[eq(b.dataset.eq) + 1]; b.disabled = !n || S.money < n.cost; });
 }
 function staffHTML() {
-  const hired = staffDefs(), cand = STAFF.filter(s => !hasStaff(s.id));
+  const hired = staffDefs(), cand = STAFF.filter(s => !S.cafes.some(c => c.staff.includes(s.id)));
   const card = (s, isHired) => `<div class="staff" data-staff="${s.id}">${avatar(s.look)}<div><b>${s.name}</b><small>${s.perkText}<br>serves ${(s.skill * 60).toFixed(1)}/min · wage ${fmt(s.wage * 60)} Kč/min</small></div>
     ${isHired ? `<button class="btn ghost" data-fire="${s.id}">Let go</button>` : `<button class="btn" data-hire="${s.id}">Hire · ${fmt(s.hire)} Kč</button>`}</div>`;
   return `<div class="sec"><div class="lbl"><span>Your team</span><span>${hired.length} / ${staffMax()}</span></div>
@@ -884,48 +998,96 @@ function staffHTML() {
 function bindStaff() {
   panel.querySelectorAll('[data-hire]').forEach(b => b.onclick = () => {
     const s = STAFF.find(x => x.id === b.dataset.hire);
-    if (S.cafe.staff.length >= staffMax()) { toast('NO ROOM BEHIND THE COUNTER · BUY MORE SEATING', true); return; }
+    if (C().staff.length >= staffMax()) { toast('NO ROOM BEHIND THE COUNTER · BUY MORE SEATING', true); return; }
     if (S.money < s.hire) { toast('NOT ENOUGH MONEY', true); return; }
-    S.money -= s.hire; S.cafe.staff.push(s.id); toast(`${s.name.toUpperCase()} JOINED ${S.cafe.name}!`); save(); refreshPanel();
+    S.money -= s.hire; C().staff.push(s.id); toast(`${s.name.toUpperCase()} JOINED ${C().name}!`); save(); refreshPanel();
   });
-  panel.querySelectorAll('[data-fire]').forEach(b => b.onclick = () => { S.cafe.staff = S.cafe.staff.filter(x => x !== b.dataset.fire); save(); refreshPanel(); });
-  return () => panel.querySelectorAll('[data-hire]').forEach(b => { const s = STAFF.find(x => x.id === b.dataset.hire); b.disabled = S.money < s.hire || S.cafe.staff.length >= staffMax(); });
+  panel.querySelectorAll('[data-fire]').forEach(b => b.onclick = () => { C().staff = C().staff.filter(x => x !== b.dataset.fire); save(); refreshPanel(); });
+  return () => panel.querySelectorAll('[data-hire]').forEach(b => { const s = STAFF.find(x => x.id === b.dataset.hire); b.disabled = S.money < s.hire || C().staff.length >= staffMax(); });
 }
 
 // --- plot: park or roastery ---
 const PARK_PRICE = 6000;
+const parkGain = (parks, k) => Math.max(...S.cafes.map(c => locationInfo(cafePos(c), [...parks, k]).demand - locationInfo(cafePos(c), parks).demand));
 BUILD.plot = {
   html: () => {
     const k = panelArg;
     if (S.parks.includes(k)) {
-      const with_ = locationInfo(LAYOUT, S.parks), without = locationInfo(LAYOUT, S.parks.filter(x => x !== k));
-      return head(plotIcon, 'YOUR PARK', 'A LITTLE GREEN IN BRNO') + `<div class="sec"><div class="hint" style="font-size:14px;color:#2b241f">People love a park near their café. This one brings <b>+${Math.round((with_.demand - without.demand) * 100)}%</b> customers to ${esc(S.cafe.name)}.</div></div>`;
+      const g = parkGain(S.parks.filter(x => x !== k), k);
+      return head(plotIcon, 'YOUR PARK', 'A LITTLE GREEN IN BRNO') + `<div class="sec"><div class="hint" style="font-size:14px;color:#2b241f">People love a park near their café. This one brings up to <b>+${Math.round(g * 100)}%</b> customers to your nearest café and attracts families.</div></div>`;
     }
     const canRoast = feat('roastery') && !S.roastery, canPark = feat('equipment');
-    const gain = Math.round((locationInfo(LAYOUT, [...S.parks, k]).demand - LOC().demand) * 100);
-    return head(plotIcon, 'FREE PLOT', canRoast || canPark ? 'FOR SALE' : 'NOT FOR SALE YET') + (canPark ? `<div class="sec"><div class="lbl"><span>Park</span><span>${fmt(PARK_PRICE)} Kč</span></div>
-        <div class="hint" style="color:#2b241f">Trees, a fountain and benches. The closer to your café, the more customers: <b>+${gain}%</b> here.</div>
-        <button class="btn" style="width:100%;margin-top:10px;padding:14px" data-k="buyPark">Build a park</button></div>` : '')
-      + (canRoast ? `<div class="sec"><div class="lbl"><span>Roastery</span><span>${fmt(ROASTERY_PRICE)} Kč</span></div>
-        <div class="hint" style="color:#2b241f">Your own roastery with a small roasting machine and an old van. Upkeep ${fmt(ROASTERY_UPKEEP * 60)} Kč / min.</div>
-        <button class="btn" style="width:100%;margin-top:10px;padding:14px" data-k="buyPlot">Build roastery here</button></div>` : '')
-      + (!canRoast && !canPark ? `<div class="sec"><div class="hint">Keep growing — goals will unlock parks and your own roastery.</div></div>` : '');
+    const canCafe = feat('network') && S.cafes.length < MAX_CAFES, cafePrice = CAFE_PRICES[S.cafes.length];
+    const canWh = feat('warehouse') && !S.warehouse;
+    const mix = segmentMix({ x: plotCenter(k).x, y: plotCenter(k).y }, S.parks);
+    const top = Object.entries(mix).filter(([s_]) => s_ !== 'homies').sort((a, b) => b[1] - a[1]).slice(0, 2).map(([s_]) => SEGMENTS[s_].icon + ' ' + SEGMENTS[s_].name).join(', ');
+    const opt = (title, price, text, key, btn) => `<div class="sec"><div class="lbl"><span>${title}</span><span>${fmt(price)} Kč</span></div><div class="hint" style="color:#2b241f">${text}</div>
+        <button class="btn" style="width:100%;margin-top:10px;padding:14px" data-k="${key}">${btn}</button></div>`;
+    return head(plotIcon, 'FREE PLOT', canRoast || canPark || canCafe || canWh ? 'FOR SALE' : 'NOT FOR SALE YET')
+      + (canCafe ? opt(`Café #${S.cafes.length + 1}`, cafePrice, `A new café of your chain. Customers around here: <b>${top}</b>. It starts with the free Automat Blend, a home machine and 6 seats.`, 'buyCafe', 'Open a café here') : '')
+      + (canWh ? opt('Warehouse', WAREHOUSE_PRICE, `Stores ${WH_CAP} portions. Suppliers deliver in bulk (15% cheaper) or your roastery fills it, and a van supplies your cafés automatically.`, 'buyWh', 'Build a warehouse') : '')
+      + (canRoast ? opt('Roastery', ROASTERY_PRICE, `Your own roastery with a small roasting machine and an old van. Upkeep ${fmt(ROASTERY_UPKEEP * 60)} Kč / min.`, 'buyPlot', 'Build roastery here') : '')
+      + (canPark ? opt('Park', PARK_PRICE, `Trees, a fountain and benches. Brings families, and the closer to a café the more customers: <b>+${Math.round(parkGain(S.parks, k) * 100)}%</b>.`, 'buyPark', 'Build a park') : '')
+      + (!canRoast && !canPark && !canCafe && !canWh ? `<div class="sec"><div class="hint">Keep growing — goals unlock what you can build here.</div></div>` : '');
   },
   bind() {
-    const k = panelArg, b = panel.querySelector('[data-k=buyPlot]'), pk = panel.querySelector('[data-k=buyPark]');
-    if (b) b.onclick = () => {
-      if (S.money < ROASTERY_PRICE) { toast('NOT ENOUGH MONEY', true); return; }
-      S.money -= ROASTERY_PRICE; S.stats.invested += ROASTERY_PRICE;
-      S.roastery = newRoastery(k); RROUTE = roasteryRoute(k);
-      S.coach.push({ f: 'roasteryBuilt', i: 0 });
-      toast('YOUR ROASTERY IS OPEN!'); save(); closePanel();
+    const k = panelArg, q = key => panel.querySelector(`[data-k=${key}]`);
+    const buy = (key, price, fn) => { const b = q(key); if (b) b.onclick = () => { if (S.money < price) { toast('NOT ENOUGH MONEY', true); return; } S.money -= price; S.stats.invested += price; fn(); save(); }; };
+    buy('buyPlot', ROASTERY_PRICE, () => { S.roastery = newRoastery(k); S.coach.push({ f: 'roasteryBuilt', i: 0 }); toast('YOUR ROASTERY IS OPEN!'); closePanel(); });
+    buy('buyPark', PARK_PRICE, () => { S.parks.push(k); toast('A NEW PARK FOR BRNO!'); closePanel(); });
+    buy('buyWh', WAREHOUSE_PRICE, () => { S.warehouse = newWarehouse(k); toast('WAREHOUSE BUILT · SET YOUR CAFÉS TO "YOUR WAREHOUSE"'); openPanel('warehouse'); });
+    const bc = q('buyCafe');
+    if (bc) bc.onclick = () => {
+      const price = CAFE_PRICES[S.cafes.length];
+      if (S.money < price) { toast('NOT ENOUGH MONEY', true); return; }
+      const base = S.profile ? S.profile.chain.split(' ')[0] : S.cafes[0].name;
+      showModal(`<h2>NEW CAFÉ</h2><p>Name your café #${S.cafes.length + 1}.</p><label class="fld">Name<input class="inp" data-k="nm" maxlength="16" value="${esc(base + ' ' + (S.cafes.length + 1))}"></label>
+        <button class="btn" data-ok>Open it · ${fmt(price)} Kč</button><button class="btn ghost" data-no>Cancel</button>`, m => {
+        m.querySelector('[data-no]').onclick = hideModal;
+        m.querySelector('[data-ok]').onclick = () => {
+          if (S.money < price) return;
+          S.money -= price; S.stats.invested += price;
+          const c = newCafe(m.querySelector('[data-k=nm]').value.trim() || base, k);
+          if (feat('menu')) c.menu.americano = { on: true, price: DRINKS.americano.fair };
+          S.cafes.push(c); save(); hideModal(); toast(`${c.name.toUpperCase()} IS OPEN!`); openPanel('cafe', 'info', false, S.cafes.length - 1);
+        };
+      });
     };
-    if (pk) pk.onclick = () => {
-      if (S.money < PARK_PRICE) { toast('NOT ENOUGH MONEY', true); return; }
-      S.money -= PARK_PRICE; S.stats.invested += PARK_PRICE; S.parks.push(k);
-      toast('A NEW PARK FOR BRNO!'); save(); closePanel();
+    return () => {
+      const dis = (key, p) => { const b = q(key); if (b) b.disabled = S.money < p; };
+      dis('buyPlot', ROASTERY_PRICE); dis('buyPark', PARK_PRICE); dis('buyWh', WAREHOUSE_PRICE); dis('buyCafe', CAFE_PRICES[S.cafes.length] || 1e12);
     };
-    return () => { if (b) b.disabled = S.money < ROASTERY_PRICE; if (pk) pk.disabled = S.money < PARK_PRICE; };
+  },
+};
+
+// --- warehouse ---
+const whIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#5d6b74"/><path d="M13 24l13-8 13 8v13H13z" fill="#d8e6f0"/><rect x="21" y="29" width="10" height="8" fill="#2f3b43"/></svg>`;
+BUILD.warehouse = {
+  html: () => {
+    const w = S.warehouse;
+    const srcs = [...SUPPLIERS.map(sp => [sp.id, sp.name, supplierOpen(sp), `${sp.q}★ · ${sp.price ? Math.round(sp.price * 0.85 * 10) / 10 + ' Kč bulk' : 'free'}`]), ...(S.roastery ? [['roastery', 'Your roastery', true, `${R().roastedQ.toFixed(1)}★ · own roast`]] : [])];
+    const served = S.cafes.filter(c => c.supply.src === 'warehouse');
+    return head(whIcon, 'WAREHOUSE', '<span data-k="whStatus"></span>') + `
+      <div class="sec two"><div><div class="lbl">Stock</div><div class="big" data-k="stock"></div><div class="bar"><i data-k="stockBar"></i></div></div>
+        <div><div class="lbl">Quality</div><div data-k="q"></div></div></div>
+      <div class="sec"><div class="lbl"><span>Fills up from</span></div>
+        ${srcs.map(([id, name, open, info]) => `<div class="rs ${open ? '' : 'locked'}"><div><b>${name}</b><small>${info}</small></div><button class="btn ${w.src === id ? 'ghost' : ''}" data-src="${id}" ${open && w.src !== id ? '' : 'disabled'}>${w.src === id ? 'IN USE ✓' : 'USE'}</button></div>`).join('')}
+        ${w.src !== 'roastery' ? `<div class="row" style="margin-top:8px"><span style="font-size:11px;letter-spacing:.16em;color:#6b6157">AUTO-ORDER BELOW 50%</span><button class="toggle" data-k="auto"></button></div>` : ''}</div>
+      <div class="sec"><div class="lbl"><span>Supplies</span><span>${served.length} / ${S.cafes.length} cafés</span></div>
+        ${S.cafes.map((c, i) => `<div class="row" style="padding:6px 0"><span>${esc(c.name)}</span><button class="btn ${c.supply.src === 'warehouse' ? 'ghost' : ''}" data-serve="${i}">${c.supply.src === 'warehouse' ? 'SUPPLIED ✓' : 'SUPPLY FROM HERE'}</button></div>`).join('')}
+        <div class="hint">The warehouse van (${WH_VAN_CAP} portions) drives to whichever café runs lowest.</div></div>`;
+  },
+  bind() {
+    const w = S.warehouse;
+    panel.querySelectorAll('[data-src]').forEach(b => b.onclick = () => { w.src = b.dataset.src; save(); refreshPanel(); });
+    panel.querySelectorAll('[data-serve]').forEach(b => b.onclick = () => { const c = S.cafes[+b.dataset.serve]; c.supply.src = c.supply.src === 'warehouse' ? 'automat' : 'warehouse'; save(); refreshPanel(); });
+    const at = panel.querySelector('[data-k=auto]'); if (at) at.onclick = () => { w.auto = !w.auto; panelUpdate(); };
+    return () => {
+      setK('stock', `${Math.floor(w.stock)}<small style="font-size:16px;opacity:.6"> / ${WH_CAP}</small>`); barK('stockBar', w.stock / WH_CAP);
+      setK('q', beans(w.q));
+      setK('whStatus', w.order ? 'DELIVERY ON THE WAY' : w.van.st === 'home' ? 'VAN READY' : 'VAN OUT');
+      if (at) at.classList.toggle('on', w.auto);
+    };
   },
 };
 
@@ -940,7 +1102,8 @@ function roastStatus() {
   setK('status', !enough ? 'NO GREEN BEANS' : r.roasted + batch > rRoastCap() ? 'STORE FULL · WAITING FOR THE VAN' : 'ROASTING');
 }
 function roastHTML() {
-  return `${S.supply.src !== 'roastery' ? `<div class="sec"><div class="hint" style="color:#8e2f22">${S.cafe.name} still buys coffee from a supplier.</div><button class="btn" style="width:100%;margin-top:8px" data-k="useOwn">Supply ${S.cafe.name} from here</button></div>` : ''}
+  const notServed = S.cafes.filter(c => c.supply.src !== 'roastery' && c.supply.src !== 'warehouse');
+  return `${notServed.length ? `<div class="sec"><div class="hint" style="color:#8e2f22">${notServed.map(c => esc(c.name)).join(', ')} still ${notServed.length > 1 ? 'buy' : 'buys'} from a supplier.</div><button class="btn" style="width:100%;margin-top:8px" data-k="useOwn">Supply ${notServed.length > 1 ? 'them' : esc(notServed[0].name)} from here</button></div>` : ''}
     <div class="sec"><div class="lbl"><span>Now roasting</span><span data-k="batchInfo"></span></div>
       <div class="preview" style="margin-top:0"><div><b data-k="blendName"></b><small style="font-size:11px;color:#6b6157;letter-spacing:.1em" data-k="blendSub"></small></div><div data-k="blendQ"></div></div>
       <div class="bar" style="margin-top:12px"><i data-k="progBar"></i></div></div>
@@ -956,7 +1119,7 @@ function roastHTML() {
 function bindRoast() {
   const r = R();
   const uo = panel.querySelector('[data-k=useOwn]');
-  if (uo) uo.onclick = () => { S.supply.src = 'roastery'; toast(`${S.cafe.name} NOW GETS YOUR OWN ROAST`); save(); refreshPanel(); };
+  if (uo) uo.onclick = () => { S.cafes.forEach(c => { if (c.supply.src !== 'warehouse') c.supply.src = 'roastery'; }); toast('YOUR CAFÉS NOW GET YOUR OWN ROAST'); save(); refreshPanel(); };
   panel.querySelectorAll('[data-flame]').forEach(b => b.onclick = () => { r.flame = b.dataset.flame; panelUpdate(); });
   panel.querySelector('[data-k=auto]').onclick = () => { r.autoBuy = !r.autoBuy; panelUpdate(); };
   let sig0 = '';
@@ -1078,7 +1241,7 @@ BUILD.goals = {
           if (FEATURE_COACH[f]) S.coach.push({ f, i: 0 });
           toast(`UNLOCKED · ${FEATURE_NAMES[f].toUpperCase()}`);
         }
-        if (g.unlock.includes('menu')) S.cafe.menu.americano = { on: true, price: DRINKS.americano.fair };
+        if (g.unlock.includes('menu')) S.cafes.forEach(c => { c.menu.americano = c.menu.americano || { on: true, price: DRINKS.americano.fair }; });
         save(); closePanel(); return;
       }
       save(); refreshPanel();
@@ -1108,7 +1271,7 @@ const modal = $('#modal');
 function showModal(html, bind) { modal.innerHTML = `<div class="card">${html}</div>`; modal.classList.remove('hidden'); if (bind) bind(modal); }
 function hideModal() { modal.classList.add('hidden'); }
 function welcomeBack(r) {
-  showModal(`<h2>WELCOME BACK</h2><p>You were away for ${fmtAway(r.secs)}. ${S.cafe.name} kept brewing at half pace.</p>
+  showModal(`<h2>WELCOME BACK</h2><p>You were away for ${fmtAway(r.secs)}. ${C().name} kept brewing at half pace.</p>
     <div class="stats"><div><b>${fmt(r.cups)}</b><span>Cups sold</span></div><div><b>${r.money >= 0 ? '+' : ''}${fmt(r.money)}</b><span>Kč net</span></div></div>
     ${r.secs >= MAX_OFFLINE ? '<p style="font-size:12px">Away time is counted up to 8 hours.</p>' : ''}
     <button class="btn" data-ok>Collect</button>`, m => { m.querySelector('[data-ok]').onclick = hideModal; });
@@ -1158,6 +1321,14 @@ const FEATURE_COACH = {
     { target: 'plot', text: 'Time for your own roastery. Tap a free plot.', done: () => panelKind === 'plot' },
     { target: '[data-k="buyPlot"]', text: 'Build it here when you have the money. You can pick any free plot.', ok: true, need: 'plot' },
   ],
+  network: [
+    { target: 'plot', text: 'You can open more cafés now (up to 5). Tap a free plot — each part of Brno has different customers.', done: () => panelKind === 'plot' },
+    { target: '[data-k="buyCafe"]', text: 'Open a café here when you have the money. Each café has its own menu, staff and look.', ok: true, need: 'plot' },
+  ],
+  warehouse: [
+    { target: 'plot', text: 'Warehouse unlocked. It buys coffee in bulk and a van keeps your cafés stocked. Tap a free plot.', done: () => panelKind === 'plot' },
+    { target: '[data-k="buyWh"]', text: 'Build it here, then choose which cafés it supplies.', ok: true, need: 'plot' },
+  ],
   roasteryBuilt: [
     { target: 'roastery', text: 'Your roastery! Tap it.', done: () => panelKind === 'roastery' },
     { target: '[data-k="useOwn"]', text: 'Supply SGØK with your own roast. Your van will deliver it.', ok: true, need: 'roastery' },
@@ -1176,10 +1347,10 @@ bubbleBtn.onclick = () => advanceStep();
 function targetRect(t) {
   const k = VW / cam.w;
   const around = (x, y, r, round) => { const p = toScreen(x, y); return { x: p.x - r * k, y: p.y - r * k, w: 2 * r * k, h: 2 * r * k, round }; };
-  if (t === 'cafe') return around(CAFE.x, CAFE.y, 62, true);
+  if (t === 'cafe') { const c0 = cafePos(S.cafes[0]); return around(c0.x, c0.y, 62, true); }
   if (t === 'roastery') { if (!R()) return null; const c = plotCenter(R().plot); return around(c.x, c.y, 85); }
-  if (t === 'plot') { const k0 = PLOTS.findIndex((_, i) => !R() || R().plot !== i); const c = plotCenter(k0); return around(c.x, c.y, 60, true); }
-  if (t === 'courier') { const o = S.supply.order; if (!o) return around(CAFE.door[0], CAFE.door[1], 50, true); const v = pointOn(COURIER_ROUTE, o.pos); return around(v.x, v.y, 36, true); }
+  if (t === 'plot') { const k0 = PLOTS.findIndex((_, i) => !plotUsed(i)); const c = plotCenter(k0); return around(c.x, c.y, 60, true); }
+  if (t === 'courier') { const c0 = cafePos(S.cafes[0]), o = S.cafes[0].supply.order; if (!o) return around(c0.door[0], c0.door[1], 50, true); const v = pointOn(courierRoute(c0.door), o.pos); return around(v.x, v.y, 36, true); }
   const n = document.querySelector(t);
   if (!n || n.offsetParent === null) return null;
   let r = n.getBoundingClientRect(); if (!r.width) return null;
@@ -1246,9 +1417,10 @@ function histLong() {
 const receiptsEl = $('#receipts'), receiptQ = [];
 let receiptSeq = 0;
 let receiptDirty = false;
-function addReceipt(id, price) {
+function addReceipt(id, price, seg, tip) {
   const staff = staffDefs(), who = staff.length ? staff[Math.floor(Math.random() * staff.length)].name : 'You';
-  receiptQ.unshift({ name: DRINKS[id].name, price, who });
+  const S_ = SEGMENTS[seg] || {};
+  receiptQ.unshift({ name: DRINKS[id].name, price: price + (tip || 0), who: `${S_.icon || ''} ${who}${S.cafes.length > 1 ? ' · ' + C().name : ''}${tip ? ' · TIP' : ''}` });
   if (receiptQ.length > 3) receiptQ.length = 3;
   receiptSeq++;
   receiptDirty = true;
@@ -1264,7 +1436,7 @@ receiptsEl.onclick = () => { S.ui.receipts = !S.ui.receipts; renderReceipts(); }
 // stats panel
 const statIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#2b241f"/><rect x="15" y="28" width="5" height="10" fill="#d9a95b"/><rect x="23.5" y="20" width="5" height="18" fill="#d9a95b"/><rect x="32" y="14" width="5" height="24" fill="#d9a95b"/></svg>`;
 BUILD.stats = {
-  html: () => head(statIcon, 'STATS', `${S.cafe.name} · ${S.profile ? S.profile.chain.toUpperCase() : ''}`) + `
+  html: () => head(statIcon, 'STATS', `${C().name} · ${S.profile ? S.profile.chain.toUpperCase() : ''}`) + `
     <div class="sec"><div class="lbl"><span>Last hour · cups per minute</span><span data-k="hourTot"></span></div><canvas class="chart" data-k="hourChart"></canvas>
       <div class="row hint" style="margin-top:4px"><span>60 min ago</span><span>now</span></div></div>
     <div class="sec"><div class="lbl"><span>Since you started · company value</span><span data-k="growth"></span></div><canvas class="chart" data-k="longChart"></canvas>
@@ -1370,7 +1542,9 @@ function startVisit(p) {
   if (!c) { toast(`${(p.nickname || 'THIS PLAYER').toUpperCase()} HASN'T OPENED THEIR CITY YET`, true); return; }
   const layout = genLayout(c.seed || 0);
   VIEW = { id: p.id, nick: p.nickname, chain: p.chain, likes: p.likes || 0, layout, static: staticCache[layout.seed] || null,
-    look: c.look || { color: 'red', shape: 'round', awning: false }, equip: c.equip || {}, parks: c.parks || [], roasteryPlot: c.roasteryPlot ?? null, name: c.name || p.chain };
+    parks: c.parks || [], roasteryPlot: c.roasteryPlot ?? null, warehousePlot: c.warehousePlot ?? null, name: c.name || p.chain,
+    cafes: (c.cafes || [{ plot: null, name: c.name, look: c.look, equip: c.equip }]).map(x => ({ name: x.name || p.chain, look: x.look || { color: 'red', shape: 'round', awning: false }, equip: x.equip || {},
+      pos: x.plot === null || x.plot === undefined ? layout.cafe : (() => { const q = plotCenter(x.plot, layout); return { x: q.x, y: q.y, door: [q.x, 180 + 180 * layout.plots[x.plot][1]] }; })() })) };
   if (!VIEW.static) buildStaticMap(layout, img => { if (VIEW && VIEW.layout.seed === layout.seed) VIEW.static = img; });
   closePanel(); hideModal();
   cam.x = layout.cafe.x - cam.w / 2; cam.y = layout.cafe.y - cam.h / 2; clampCam();
@@ -1387,19 +1561,20 @@ visitEl.querySelector('[data-k=like]').onclick = async () => {
   if (r && r.ok) { VIEW.likes++; visitEl.querySelector('[data-k=likes]').textContent = `❤️ ${VIEW.likes}`; toast(`YOU LIKED ${VIEW.nick.toUpperCase()}'S CITY`); }
   else toast(r && r.error === 'already' ? 'YOU ALREADY LIKED THIS CITY' : 'COULD NOT SEND THE LIKE', true);
 };
-const citySnapshot = () => ({ seed: S.citySeed, name: S.cafe.name, look: S.cafe.look, equip: { seats: eq('seats'), decor: eq('decor'), music: eq('music') }, parks: S.parks, roasteryPlot: S.roastery ? S.roastery.plot : null });
+const citySnapshot = () => ({ seed: S.citySeed, name: S.cafes[0].name, look: S.cafes[0].look, equip: { seats: S.cafes[0].equip.seats, decor: S.cafes[0].equip.decor, music: S.cafes[0].equip.music }, parks: S.parks, roasteryPlot: S.roastery ? S.roastery.plot : null, warehousePlot: S.warehouse ? S.warehouse.plot : null,
+  cafes: S.cafes.map(c => ({ plot: c.plot, name: c.name, look: c.look, equip: { seats: c.equip.seats, decor: c.equip.decor, music: c.equip.music } })) });
 
 // onboarding: name yourself and your chain
 function onboarding() {
   showModal(`<div class="logo">BEANIES</div><p>Your own coffee chain in Brno. First, a few names.</p>
     <label class="fld">Your nickname<input class="inp" data-k="nick" maxlength="20" placeholder="e.g. Milarrdo"></label>
     <label class="fld">Name of your coffee chain<input class="inp" data-k="chain" maxlength="24" placeholder="e.g. SGØK Coffee"></label>
-    <label class="fld">Name of your first café<input class="inp" data-k="cafe" maxlength="16" value="${esc(S.cafe.name)}"></label>
+    <label class="fld">Name of your first café<input class="inp" data-k="cafe" maxlength="16" value="${esc(C().name)}"></label>
     <button class="btn" data-ok>Open the café</button>`, m => {
     m.querySelector('[data-ok]').onclick = () => {
       const nick = m.querySelector('[data-k=nick]').value.trim(), chain = m.querySelector('[data-k=chain]').value.trim(), cafe = m.querySelector('[data-k=cafe]').value.trim();
       if (!nick || !chain) { toast('PICK A NICKNAME AND A CHAIN NAME', true); return; }
-      S.profile = { nick, chain }; if (cafe) S.cafe.name = cafe;
+      S.profile = { nick, chain }; if (cafe) C().name = cafe;
       save(); hideModal(); syncNow();
     };
   });
@@ -1412,7 +1587,7 @@ function menu() {
     <div class="stats"><div><b>${fmt(companyValue())}</b><span>Company value Kč</span></div><div><b>${fmt(S.stats.cups)}</b><span>Cups all time</span></div></div>
     <label class="fld">Nickname<input class="inp" data-k="nick" maxlength="20" value="${esc(S.profile ? S.profile.nick : '')}"></label>
     <label class="fld">Coffee chain<input class="inp" data-k="chain" maxlength="24" value="${esc(S.profile ? S.profile.chain : '')}"></label>
-    <label class="fld">First café<input class="inp" data-k="cafe" maxlength="16" value="${esc(S.cafe.name)}"></label>
+    <label class="fld">First café<input class="inp" data-k="cafe" maxlength="16" value="${esc(C().name)}"></label>
     <button class="btn" data-save>Save names</button>
     <div class="acct"><b>ACCOUNT</b><p>${!online ? 'Offline — progress is saved on this device.' : email ? `Linked to ${esc(email)}. Your progress syncs to every device.` : 'Guest account. Save it with an email and password to play on your iPad too.'}</p>
       ${online && !email ? `<button class="btn ghost" data-link>Save account (email + password)</button>` : ''}
@@ -1423,7 +1598,7 @@ function menu() {
     m.querySelector('[data-save]').onclick = () => {
       const nick = m.querySelector('[data-k=nick]').value.trim(), chain = m.querySelector('[data-k=chain]').value.trim(), cafe = m.querySelector('[data-k=cafe]').value.trim();
       if (nick && chain) S.profile = { nick, chain };
-      if (cafe) S.cafe.name = cafe;
+      if (cafe) C().name = cafe;
       save(); syncNow(); toast('NAMES SAVED'); hideModal();
     };
     const l = m.querySelector('[data-link]'); if (l) l.onclick = () => emailFlow('link');
@@ -1474,9 +1649,10 @@ async function cloudBoot() {
   if (!u) return;
   try {
     const cloud = await Cloud.pullSave();
-    if (cloud && cloud.v === S.v && (cloud.lastActive || 0) > (S.lastActive || 0) + 5000) {
-      S = cloud; RROUTE = S.roastery ? roasteryRoute(S.roastery.plot) : null;
-      fillDefaults();
+    if (cloud && (cloud.v === S.v || cloud.v === 4) && (cloud.lastActive || 0) > (S.lastActive || 0) + 5000) {
+      S = cloud;
+      if (S.v === 4) { S.cafes = [{ ...S.cafe, plot: null, supply: S.supply }]; delete S.cafe; delete S.supply; if (S.roastery) S.roastery.van = { st: 'home', pos: 0, load: 0, q: 2, timer: 0, dir: 1, target: null }; S.v = 5; }
+      fillDefaults(); applyLayout(); CC = 0;
       const r = catchUp((Date.now() - S.lastActive) / 1000); save();
       toast('LOADED YOUR LATEST PROGRESS FROM THE CLOUD');
       if (r && r.secs >= 60) welcomeBack(r);
@@ -1639,8 +1815,8 @@ function drawWeather(dt) {
 
 // ---------- café look ----------
 const CAFE_COLORS = { red: '#8e2f22', green: '#2f6b4f', blue: '#2f4f7a', mustard: '#b8862c', pink: '#b85a73', black: '#2b241f' };
-function drawCafe(L, look, equip, name, now, shelfF, empty) {
-  const C = L.cafe, col = CAFE_COLORS[look.color] || CAFE_COLORS.red, cs = equip.seats || 0, dec = equip.decor || 0;
+function drawCafe(C, look, equip, name, now, shelfF, empty) {
+  const col = CAFE_COLORS[look.color] || CAFE_COLORS.red, cs = equip.seats || 0, dec = equip.decor || 0;
   const chairs = [4, 8, 12, 16][cs];
   for (let k = 0; k < chairs; k++) {
     const a = (k / chairs) * Math.PI * 2 + 0.3;
@@ -1667,6 +1843,15 @@ function drawCafe(L, look, equip, name, now, shelfF, empty) {
   ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center';
   const nm = (name || '').toUpperCase(); ctx.font = `600 ${nm.length > 6 ? 13 : 19}px "Avenir Next", Futura, sans-serif`;
   ctx.fillText(nm.slice(0, 10), C.x, C.y + 7);
+}
+function drawWarehouse(k, L, fill) {
+  const p = L.plots[k], x = blockX(p[0]), y = blockY(p[1]), cx = x + B / 2;
+  ctx.fillStyle = '#3a322b'; rrect(x - 6, y - 6, B + 12, B + 12, 16); ctx.fill();
+  ctx.fillStyle = '#5d6b74'; rrect(x + 8, y + 16, B - 16, B - 30, 8); ctx.fill();
+  ctx.fillStyle = '#6d7c86'; for (let i = 0; i < 6; i++) ctx.fillRect(x + 14 + i * 19, y + 22, 10, B - 42);
+  ctx.fillStyle = '#2f3b43'; rrect(cx - 22, y + B - 34, 44, 20, 3); ctx.fill();
+  ctx.fillStyle = '#d9a95b'; for (let i = 0; i < Math.round(fill * 6); i++) rrect(x + 14 + (i % 3) * 18, y + B - 12 + Math.floor(i / 3) * -0, 14, 10, 2), ctx.fill();
+  ctx.font = '15px Menlo, monospace'; ctx.fillStyle = '#d9c9ae'; ctx.textAlign = 'center'; ctx.fillText('W A R E H O U S E', cx, y - 10);
 }
 function drawPark(k, L) {
   const p = L.plots[k], x = blockX(p[0]), y = blockY(p[1]);
@@ -1712,16 +1897,16 @@ function renderMap(dt, lag) {
 
   for (const k of parks || []) drawPark(k, L);
 
-  // roastery route + building
-  const r = V ? null : R();
+  // supply lines from roastery / warehouse to the cafés they serve
+  const r = V ? null : R(), w = V ? null : S.warehouse;
+  if (!V) {
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 12;
+    const line = (from, t, col) => { const R_ = routeBetween(from, targetDoor(t)); ctx.strokeStyle = col; ctx.beginPath(); R_.pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); };
+    if (r) { S.cafes.forEach((c, i) => { if (c.supply.src === 'roastery') line(plotDoor(r.plot), i, '#e8c690cc'); }); if (w && w.src === 'roastery') line(plotDoor(r.plot), 'wh', '#e8c690cc'); }
+    if (w) S.cafes.forEach((c, i) => { if (c.supply.src === 'warehouse') line(plotDoor(w.plot), i, '#b9d3a8bb'); });
+    ctx.lineCap = 'butt';
+  }
   if (rPlot !== null && rPlot !== undefined) {
-    if (r) {
-      const pc = plotCenter(r.plot), pts = [[CAFE.x, CAFE.y], ...RROUTE.pts, [pc.x, pc.y]];
-      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      ctx.strokeStyle = S.supply.src === 'roastery' ? '#e8c690' : '#e8c69055'; ctx.lineWidth = 14;
-      ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
-      ctx.lineCap = 'butt';
-    }
     let prog = 0, roasting = false;
     if (r) {
       const batch = rBatch(), parts = blendParts(r.blend);
@@ -1735,18 +1920,20 @@ function renderMap(dt, lag) {
       if (S.speed > 0 && roasting && Math.random() < dt * 3) puff(X + (Math.random() - .5) * 16, Y - 62, '#c8b08c', 5 + Math.random() * 5);
     }
   }
+  const whPlot = V ? V.warehousePlot : (w ? w.plot : null);
+  if (whPlot !== null && whPlot !== undefined) drawWarehouse(whPlot, L, w ? w.stock / WH_CAP : 0.5);
 
   drawTraffic(dt);
 
-  // café
-  if (V) drawCafe(L, V.look, V.equip, V.name, now, null, false);
-  else {
-    drawCafe(L, S.cafe.look, S.cafe.equip, S.cafe.name, now, S.cafe.shelf / shelfCap(), S.cafe.shelf < 4);
-    const C = CAFE;
-    if (eq('music') && Math.random() < dt * 0.8) floatText(C.x + 30 + Math.random() * 20, C.y - 40, '♪', '#d9a95b');
-    if (S.cafe.shelf < 1 && Math.sin(now / 200) > 0) { circle(C.x + 40, C.y - 40, 13, '#c96a4a'); ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', C.x + 40, C.y - 34); }
-    if (S.cafe.shelf > 0 && Math.random() < dt * 1.5) puff(C.x + (Math.random() - .5) * 10, C.y - 26, '#f6ecd9', 3 + Math.random() * 3);
-  }
+  // cafés
+  if (V) for (const c of V.cafes) drawCafe(c.pos, c.look, c.equip, c.name, now, null, false);
+  else S.cafes.forEach((c, i) => {
+    const P_ = cafePos(c);
+    drawCafe(P_, c.look, c.equip, c.name, now, c.shelf / shelfCap(c), c.shelf < 4);
+    if (c.equip.music && Math.random() < dt * 0.8) floatText(P_.x + 30 + Math.random() * 20, P_.y - 40, '♪', '#d9a95b');
+    if (c.shelf < 1 && Math.sin(now / 200) > 0) { circle(P_.x + 40, P_.y - 40, 13, '#c96a4a'); ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', P_.x + 40, P_.y - 34); }
+    if (c.shelf > 0 && Math.random() < dt * 1.2) puff(P_.x + (Math.random() - .5) * 10, P_.y - 26, '#f6ecd9', 3 + Math.random() * 3);
+  });
 
   // puffs
   for (let k = puffs.length - 1; k >= 0; k--) {
@@ -1766,25 +1953,31 @@ function renderMap(dt, lag) {
       const c1 = w.path[w.i], c2 = w.path[w.i + 1];
       circle(c1[0] + (c2[0] - c1[0]) * w.t, c1[1] + (c2[1] - c1[1]) * w.t, 5, w.lost ? '#c96a4a' : '#f6ecd9');
     }
-    // supplier courier (interpolated)
-    const o = S.supply.order;
-    if (o) {
+    // supplier couriers (interpolated) for each café and the warehouse
+    const courier = (o, door) => {
+      if (!o) return;
+      const route = courierRoute(door);
       let pos = o.pos;
-      if (S.speed && o.st === 'in') pos = Math.min(COURIER_ROUTE.len, pos + COURIER_SPEED * lag);
+      if (S.speed && o.st === 'in') pos = Math.min(route.len, pos + COURIER_SPEED * lag);
       if (S.speed && o.st === 'out') pos = Math.max(0, pos - COURIER_SPEED * lag);
-      const p = pointOn(COURIER_ROUTE, pos);
+      const p = pointOn(route, pos);
       drawVan(p, o.st === 'out' ? -1 : 1, o.sup === 'automat' ? '#b9b2a6' : '#dfe8c9', o.sup === 'automat' ? '#555' : '#4c8a3f');
       if (o.st !== 'out') { ctx.font = '13px Menlo, monospace'; ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center'; ctx.fillText(String(o.qty), p.x, p.y - 20); }
-    }
-    if (r) {
-      const v = r.van, sp = VAN_SPEED[r.equip.van];
+    };
+    S.cafes.forEach(c => courier(c.supply.order, cafePos(c).door));
+    if (w) courier(w.order, plotDoor(w.plot));
+    const van = (v, home, speed, body, stripe) => {
+      if (v.st === 'home' || v.target === null || v.target === undefined) return;
+      const route = routeBetween(home, targetDoor(v.target));
       let pos = v.pos;
-      if (S.speed && v.st === 'toRoastery') pos = Math.min(RROUTE.len, pos + sp * lag);
-      if (S.speed && v.st === 'toCafe') pos = Math.max(0, pos - sp * lag);
-      const p = pointOn(RROUTE, pos);
-      drawVan(p, v.dir, '#f6ecd9', '#8e2f22');
+      if (S.speed && v.st === 'out') pos = Math.min(route.len, pos + speed * lag);
+      if (S.speed && v.st === 'back') pos = Math.max(0, pos - speed * lag);
+      const p = pointOn(route, pos);
+      drawVan(p, v.st === 'back' ? -1 : 1, body, stripe);
       if (v.load > 0) { ctx.font = '13px Menlo, monospace'; ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center'; ctx.fillText(String(v.load), p.x, p.y - 20); }
-    }
+    };
+    if (r) van(r.van, plotDoor(r.plot), VAN_SPEED[r.equip.van], '#f6ecd9', '#8e2f22');
+    if (w) van(w.van, plotDoor(w.plot), WH_VAN_SPEED, '#d8e6f0', '#2f4f7a');
     ctx.font = '600 18px Menlo, monospace'; ctx.textAlign = 'center';
     for (let k = floaters.length - 1; k >= 0; k--) {
       const f = floaters[k]; f.t += dt;
@@ -1837,5 +2030,6 @@ save();
 requestAnimationFrame(frame);
 cloudBoot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__beanies = { get S() { return S; }, tick, rawDemand, serviceCap, salesRate, catchUp, startVisit, endVisit, setWeather: w => { WEATHER = w; } };
+window.__beanies = { get S() { return S; }, tick, rawDemand, serviceCap, salesRate, catchUp, startVisit, endVisit, setWeather: w => { WEATHER = w; },
+  plotScreen: k => { const c = plotCenter(k); const q = toScreen(c.x, c.y); return [q.x, q.y]; }, cafeScreen: i => { const c = cafePos(S.cafes[i]); const q = toScreen(c.x, c.y); return [q.x, q.y]; } };
 })();
