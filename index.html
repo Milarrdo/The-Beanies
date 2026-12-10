@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Beanies">
+<meta name="theme-color" content="#2b241f">
+<title>Beanies</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+
+  <header id="hud">
+    <div class="city">
+      <h1>BRNO</h1>
+      <span id="date">JANUARY · DAY 1</span>
+    </div>
+    <div class="hud-right">
+      <div class="pill" id="money-pill"><span id="money">0</span><small>KČ</small></div>
+      <div class="pill speed">
+        <button data-speed="0" aria-label="Pause"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+        <button data-speed="1" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg></button>
+        <button data-speed="3" aria-label="Fast"><svg viewBox="0 0 24 24"><path d="M3 5l9 7-9 7zM12 5l9 7-9 7z"/></svg></button>
+      </div>
+      <button class="pill round" id="menu-btn" aria-label="Menu"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="2.4" rx="1.2"/><rect x="4" y="11" width="16" height="2.4" rx="1.2"/><rect x="4" y="16" width="16" height="2.4" rx="1.2"/></svg></button>
+    </div>
+  </header>
+
+  <div id="toast" class="hidden"></div>
+  <div id="panel" class="hidden"></div>
+  <div id="modal" class="hidden"></div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
