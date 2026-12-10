@@ -1,5 +1,5 @@
 // Beanies service worker — offline play, picks up updates in the background
-const CACHE = 'beanies-v7-2';
+const CACHE = 'beanies-v7-3';
 const FILES = ['./', 'index.html', 'style.css', 'vendor/supabase.js', 'cloud.js', 'audio.js', 'data.js', 'game.js', 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

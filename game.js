@@ -151,7 +151,7 @@ function fillDefaults() {
   for (const k of ['hist', 'ui', 'pendingFriend', 'profile', 'parks', 'warehouse', 'rival', 'city', 'cityData']) if (S[k] === undefined) S[k] = d[k];
   if (S.ui.music === undefined) { S.ui.music = true; S.ui.sfx = true; S.ui.ambient = true; }
   if (S.citySeed === undefined) S.citySeed = 0;   // older saves keep the original layout
-  if (S.speed > 2) S.speed = 2;
+  S.speed = 1;   // no time controls any more: the city always runs in real time
   for (const c of S.cafes) { if (!c.look) c.look = d.cafes[0].look; if (!c.supply) c.supply = { src: 'automat', auto: true, order: null }; }
   if (S.stats.homies === undefined) S.stats.homies = 0;
 }
@@ -1913,7 +1913,7 @@ function renderHUD(dt) {
   goalsBtn.classList.toggle('hidden', S.tut < 5);
   $('#stats-btn').classList.toggle('hidden', S.tut < 5);
   $('#board-btn').classList.toggle('hidden', S.tut < 5 || !S.profile);
-  speedPill.classList.toggle('hidden', !feat('speed'));
+  speedPill.classList.add('hidden');
   const claim = (GOALS[S.goal] && GOALS[S.goal].p(S, G) >= 1) || (feat('daily') && S.daily.tasks.some(t => !t.claimed && dailyProgress(t) >= 1));
   goalsBadge.classList.toggle('hidden', !claim);
   const E = curEvent();

@@ -109,7 +109,7 @@ const GOALS = [
   { text: 'Sell 20 cups',                     reward: 400,   unlock: ['supply'],         p: s => s.stats.cups / 20 },
   { text: 'Order coffee from a real roaster', reward: 800,   unlock: ['menu'],           p: s => +(s.stats.paidOrders > 0) },
   { text: 'Earn 2 500 Kč from sales',         reward: 1200,  unlock: ['equipment'],      p: s => s.stats.earned / 2500 },
-  { text: 'Buy something for your café',      reward: 1500,  unlock: ['staff', 'speed'], p: s => +(s.stats.equipBought > 0) },
+  { text: 'Buy something for your café',      reward: 1500,  unlock: ['staff'], p: s => +(s.stats.equipBought > 0) },
   { text: 'Hire your first barista',          reward: 2000,  unlock: ['daily'],          p: s => +s.cafes.some(c => c.staff.length > 0) },
   { text: 'Put 3 drinks on the menu',         reward: 2500,  p: (s, G) => G.menuCount() / 3 },
   { text: 'Sell 600 cups',                    reward: 4000,  unlock: ['roastery'],       p: s => s.stats.cups / 600 },
