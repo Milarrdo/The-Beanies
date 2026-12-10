@@ -903,7 +903,7 @@ function bindLook() {
   return null;
 }
 function menuHTML() {
-  const ids = Object.keys(DRINKS).filter(drinkAvailable);
+  const ids = Object.keys(DRINKS).filter(id => drinkAvailable(id));
   const locked = Object.keys(DRINKS).filter(id => !drinkAvailable(id) && DRINKS[id].needs);
   return `<div class="sec"><div class="lbl"><span>Drinks on the menu</span><span data-k="slots"></span></div>
     ${ids.map(id => {
