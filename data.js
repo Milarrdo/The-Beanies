@@ -51,24 +51,28 @@ const RESEARCH = [
   { id: 'o_gesha',    cat: 'Origin', name: 'Gesha · Panama',    desc: 'The legendary bean. Very expensive.',     cost: 80000, time: 1200, req: ['o_yirga','profiling'], unlock: { origin: 'gesha' } },
 ];
 
-// sequential goals; check(s, G) returns progress 0..1
+// sequential goals; p(s, G) returns progress 0..1; unlock = features opened when claimed
 const GOALS = [
-  { text: 'Sell 50 cups',                  reward: 1000,  p: (s) => s.stats.cups / 50 },
-  { text: 'Research Cappuccino',           reward: 1500,  p: (s) => +s.research.done.includes('cappuccino') },
-  { text: 'Upgrade the roaster',           reward: 2000,  p: (s) => +(s.roasterLvl >= 2) },
-  { text: 'Have 4 drinks on the menu',     reward: 2500,  p: (s, G) => G.menuCount() / 4 },
-  { text: 'Reach 90% reputation',          reward: 3000,  p: (s) => s.cafe.rep / 1.17 },
+  { text: 'Sell 20 cups',                  reward: 500,   unlock: ['menu'],              p: (s) => s.stats.cups / 20 },
+  { text: 'Earn 3 000 Kč from sales',      reward: 1000,  unlock: ['upgrades'],          p: (s) => s.stats.earned / 3000 },
+  { text: 'Upgrade your café or roaster',  reward: 1500,  unlock: ['research', 'speed'], p: (s) => +(s.cafeLvl + s.roasterLvl + s.vanLvl > 3) },
+  { text: 'Research Cappuccino',           reward: 2000,  unlock: ['flame'],             p: (s) => +s.research.done.includes('cappuccino') },
+  { text: 'Have 3 drinks on the menu',     reward: 2500,  unlock: ['daily'],             p: (s, G) => G.menuCount() / 3 },
+  { text: 'Sell 400 cups',                 reward: 3000,  unlock: ['blend'],             p: (s) => s.stats.cups / 400 },
+  { text: 'Roast something new',           reward: 3000,  unlock: ['events'],            p: (s) => +(JSON.stringify(s.blend) !== '{"parts":{"house":100},"roast":4}') },
   { text: 'Research Blending',             reward: 3000,  p: (s) => +s.research.done.includes('blending') },
   { text: 'Roast a blend of 2+ origins',   reward: 4000,  p: (s) => Object.values(s.blend.parts).filter(v => v > 0).length / 2 },
-  { text: 'Sell 1 000 cups',               reward: 6000,  p: (s) => s.stats.cups / 1000 },
+  { text: 'Reach 90% reputation',          reward: 5000,  p: (s) => s.cafe.rep / 1.05 },
+  { text: 'Sell 1 500 cups',               reward: 6000,  p: (s) => s.stats.cups / 1500 },
   { text: 'Serve coffee at 4★ quality',    reward: 8000,  p: (s) => s.cafe.q / 4 },
   { text: 'Finish 8 research projects',    reward: 10000, p: (s) => s.research.done.length / 8 },
-  { text: 'Earn 150 000 Kč in total',      reward: 15000, p: (s) => s.stats.earned / 150000 },
+  { text: 'Earn 150 000 Kč from sales',    reward: 15000, p: (s) => s.stats.earned / 150000 },
   { text: 'Reach company value 300 000 Kč',reward: 25000, p: (s, G) => G.companyValue() / 300000 },
   { text: 'Sell 10 000 cups',              reward: 40000, p: (s) => s.stats.cups / 10000 },
   { text: 'Unlock Gesha',                  reward: 60000, p: (s) => +s.research.done.includes('o_gesha') },
   { text: 'Reach company value 2 000 000 Kč', reward: 150000, p: (s, G) => G.companyValue() / 2000000 },
 ];
+const FEATURE_NAMES = { menu: 'Drinks menu', upgrades: 'Upgrades', research: 'Research lab', speed: 'Fast forward', flame: 'Flame control', daily: 'Daily tasks', blend: 'Beans & roast level', events: 'City events' };
 
 // daily tasks (reset at local midnight). k = stat key counted since the day started
 const DAILY_POOL = [
@@ -92,5 +96,5 @@ const EVENTS = [
   { id: 'bigcoffee',icon: '🐙', name: 'Big Coffee promo',     desc: 'A chain is giving away free cups: −25% customers', dur: 150, demand: 0.75 },
 ];
 
-return { DRINKS, ORIGINS, ROASTS, ROAST_COLORS, RESEARCH, GOALS, DAILY_POOL, EVENTS };
+return { DRINKS, ORIGINS, ROASTS, ROAST_COLORS, RESEARCH, GOALS, DAILY_POOL, EVENTS, FEATURE_NAMES };
 })();

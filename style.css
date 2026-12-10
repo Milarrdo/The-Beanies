@@ -173,3 +173,15 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;heigh
 .stock .btn{padding:9px 10px;font-size:10.5px}
 .preview{display:flex;justify-content:space-between;align-items:center;background:#2b241f0d;border-radius:12px;padding:14px;margin-top:12px}
 .preview b{display:block;letter-spacing:.14em;font-size:15px}
+
+/* ---------- coach (tutorial) ---------- */
+.dock-btn.hidden,.pill.speed.hidden{display:none}
+#coach{position:absolute;inset:0;z-index:15;pointer-events:none}
+#coach.hidden{display:none}
+#coach .spot{position:absolute;left:0;top:0;border-radius:14px;box-shadow:0 0 0 9999px #120e0b99,0 0 0 3px var(--gold),0 0 24px 6px #d9a95b88;transition:width .25s,height .25s,transform .25s,border-radius .25s}
+#coach .arrow{position:absolute;left:0;top:0;width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-bottom:18px solid var(--gold);filter:drop-shadow(0 2px 4px #0008)}
+#coach .bubble{position:absolute;background:var(--cream);color:var(--ink);border-radius:14px;padding:14px 16px;box-shadow:0 10px 30px #000a;pointer-events:auto;transition:left .25s,top .25s}
+#coach .bubble p{margin:0;font-size:14.5px;line-height:1.45;letter-spacing:.02em}
+#coach .bubble .btn{margin-top:10px;width:100%;padding:11px}
+#coach .bubble .btn.hidden{display:none}
+#toast{z-index:16}

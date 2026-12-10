@@ -1,10 +1,10 @@
 /* BEANIES — stage 2: nonstop idle loop, drinks menu & recipes, research, blends, goals, daily tasks, events */
 (() => {
 'use strict';
-const { DRINKS, ORIGINS, ROASTS, ROAST_COLORS, RESEARCH, GOALS, DAILY_POOL, EVENTS } = window.BEANIES_DATA;
+const { DRINKS, ORIGINS, ROASTS, ROAST_COLORS, RESEARCH, GOALS, DAILY_POOL, EVENTS, FEATURE_NAMES } = window.BEANIES_DATA;
 
 // ---------- constants ----------
-const SAVE_KEY = 'beanies-save-v2';
+const SAVE_KEY = 'beanies-save-v3';
 const MAX_OFFLINE = 8 * 3600;      // real seconds counted while away
 const OFFLINE_PACE = 0.5;          // the city runs at half pace while you're away
 const SACK = 50, GREEN_CAP = 300;
@@ -29,14 +29,14 @@ const PLOTS = [[1, 1], [7, 1], [5, 4], [0, 3]];
 // ---------- state ----------
 function newState() {
   return {
-    v: 2, money: 3000, t: 0, speed: 1,
+    v: 3, money: 2500, feat: [], coach: [], t: 0, speed: 1,
     green: { house: 80 }, roasted: 0, roastedQ: 2.3, roastProg: 0, flame: 'medium',
     blend: { parts: { house: 100 }, roast: 4 },
     roasterLvl: 1, vanLvl: 1, cafeLvl: 1, autoBuy: true,
     van: { st: 'toRoastery', pos: 0, load: 0, q: 2.3, timer: 0, dir: 1 },
     cafe: {
       shelf: 16, q: 2.3, rep: 0.9, acc: 0,
-      menu: { espresso: { on: true, price: 45 }, americano: { on: true, price: 50 } },
+      menu: { espresso: { on: true, price: 45 } },
     },
     research: { done: [], active: null },
     goal: 0,
@@ -48,8 +48,8 @@ function newState() {
 }
 let S;
 try { S = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { S = null; }
-if (!S || S.v !== 2) S = newState();
-localStorage.removeItem('beanies-save-v1');
+if (!S || S.v !== 3) S = newState();
+localStorage.removeItem('beanies-save-v1'); localStorage.removeItem('beanies-save-v2');
 
 function save() {
   S.lastActive = Date.now();
@@ -178,7 +178,7 @@ function tick(dt) {
   }
 
   // events (only while actively playing)
-  if (!silent) {
+  if (!silent && S.feat.includes('events')) {
     if (S.event && S.t >= S.event.end) { S.event = null; S.nextEvent = S.t + 240 + Math.random() * 300; }
     if (!S.event && S.t >= S.nextEvent) {
       const E = EVENTS[Math.floor(Math.random() * EVENTS.length)];
@@ -297,11 +297,18 @@ let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 214748364
 const beanSVG = f => `<svg viewBox="0 0 18 22"><ellipse cx="9" cy="11" rx="7.5" ry="10" fill="${f >= 1 ? '#2b241f' : f > 0 ? '#8d7f6e' : '#d9ccb6'}"/><path d="M9 1.5 C5 7 13 15 9 20.5" stroke="#f6ecd9" stroke-width="1.6" fill="none"/></svg>`;
 const beans = q => `<span class="beans">${[1, 2, 3, 4, 5].map(i => beanSVG(q >= i - 0.25 ? 1 : q >= i - 0.75 ? 0.5 : 0)).join('')}</span>`;
 
-// ---------- static map → one raster image (fast panning on phones) ----------
-const svg = $('#map');
-svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-const world = el('g', {}, svg);
-const bgImg = el('image', { x: -200, y: -200, width: MAP_W + 400, height: MAP_H + 400, preserveAspectRatio: 'none' }, world);
+// ---------- canvas renderer ----------
+// The static city is painted once into an offscreen bitmap; every frame we only draw that bitmap
+// plus a handful of moving things. This keeps panning and animation smooth at 120 Hz.
+const cv = $('#map'), ctx = cv.getContext('2d');
+let DPR = 1, VW = innerWidth, VH = innerHeight;
+function resizeCanvas() {
+  DPR = Math.min(window.devicePixelRatio || 1, 3); VW = innerWidth; VH = innerHeight;
+  cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
+  cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
+}
+resizeCanvas();
+let staticMap = null; const STATIC_K = 2;   // bitmap pixels per map unit
 function buildStaticMap() {
   const st = document.createElementNS(NS, 'svg');
   st.setAttribute('xmlns', NS);
@@ -370,92 +377,38 @@ function buildStaticMap() {
   el('circle', { cx: ROAST.x, cy: ROAST.y, r: 140, fill: 'url(#bigglow)' }, st);
   el('rect', { x: ROAST.x - 58, y: ROAST.y - 32, width: 124, height: 96, rx: 10, fill: '#0000004d' }, st);
   el('circle', { cx: CAFE.x + 4, cy: CAFE.y + 8, r: 52, fill: '#0000004d' }, st);
-
-  const data = new XMLSerializer().serializeToString(st);
-  const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data);
+  // plots (dashed "for sale" circles)
+  for (const [i, j] of PLOTS) {
+    const cx = blockX(i) + B / 2, cy = blockY(j) + B / 2;
+    el('circle', { cx, cy, r: 40, fill: 'none', stroke: '#cbbda6', 'stroke-width': 4, 'stroke-dasharray': '14 12', opacity: .75 }, st);
+    el('path', { d: `M${cx - 10},${cy} h20 M${cx},${cy - 10} v20`, stroke: '#cbbda6', 'stroke-width': 4, 'stroke-linecap': 'round', opacity: .6 }, st);
+  }
+  const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(st));
   const img = new Image();
   img.onload = () => {
-    const W = MAP_W + 400, H = MAP_H + 400, k = Math.min(2, Math.sqrt(9000000 / (W * H)));
-    const cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
-    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-    try { bgImg.setAttribute('href', cv.toDataURL('image/jpeg', 0.92)); } catch (e) { bgImg.setAttribute('href', url); }
+    const c = document.createElement('canvas');
+    c.width = (MAP_W + 400) * STATIC_K; c.height = (MAP_H + 400) * STATIC_K;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    staticMap = c;
   };
-  img.onerror = () => bgImg.setAttribute('href', url);
   img.src = url;
 }
 buildStaticMap();
 
-// plots (tap targets)
-for (const [i, j] of PLOTS) {
-  const cx = blockX(i) + B / 2, cy = blockY(j) + B / 2;
-  const g = el('g', { class: 'tap' }, world);
-  el('rect', { x: blockX(i), y: blockY(j), width: B, height: B, fill: 'transparent' }, g);
-  el('circle', { cx, cy, r: 40, fill: 'none', stroke: '#cbbda6', 'stroke-width': 4, 'stroke-dasharray': '14 12', opacity: .75 }, g);
-  el('path', { d: `M${cx - 10},${cy} h20 M${cx},${cy - 10} v20`, stroke: '#cbbda6', 'stroke-width': 4, 'stroke-linecap': 'round', opacity: .6 }, g);
-  onTap(g, () => toast('MORE CAFÉS ARRIVE WITH THE NETWORK UPDATE · STAGE 3'));
-}
-
-// café
-const cafeG = el('g', { class: 'tap' }, world);
-el('circle', { cx: CAFE.x, cy: CAFE.y, r: 70, fill: 'transparent' }, cafeG);
-el('circle', { cx: CAFE.x, cy: CAFE.y, r: 52, fill: '#f6ecd9' }, cafeG);
-el('circle', { cx: CAFE.x, cy: CAFE.y, r: 47, fill: 'none', stroke: '#8e2f22', 'stroke-width': 3 }, cafeG);
-el('circle', { cx: CAFE.x, cy: CAFE.y, r: 41, fill: 'none', stroke: '#e2d6c1', 'stroke-width': 7 }, cafeG);
-const shelfArc = el('circle', { cx: CAFE.x, cy: CAFE.y, r: 41, fill: 'none', stroke: '#d9a95b', 'stroke-width': 7, transform: `rotate(-90 ${CAFE.x} ${CAFE.y})`, 'stroke-linecap': 'round' }, cafeG);
-el('circle', { cx: CAFE.x, cy: CAFE.y, r: 36, fill: '#3a312a' }, cafeG);
-el('path', { d: `M${CAFE.x - 13},${CAFE.y - 6} h22 v10 a11 11 0 0 1 -22 0z`, fill: '#f6ecd9' }, cafeG);
-el('path', { d: `M${CAFE.x + 9},${CAFE.y - 2} a6 6 0 0 1 0 10`, stroke: '#f6ecd9', 'stroke-width': 3, fill: 'none' }, cafeG);
-el('text', { x: CAFE.x + 70, y: CAFE.y + 6, class: 'label' }, cafeG).textContent = 'VEVEŘÍ CAFÉ';
-const cafeWarn = el('g', { opacity: 0 }, cafeG);
-el('circle', { cx: CAFE.x + 40, cy: CAFE.y - 40, r: 13, fill: '#c96a4a' }, cafeWarn);
-el('text', { x: CAFE.x + 40, y: CAFE.y - 34, 'text-anchor': 'middle', fill: '#fff', 'font-size': 18, 'font-weight': 700 }, cafeWarn).textContent = '!';
-onTap(cafeG, () => openPanel('cafe'));
-
-// roastery
-const roastG = el('g', { class: 'tap' }, world);
-el('rect', { x: ROAST.x - 80, y: ROAST.y - 90, width: 200, height: 200, fill: 'transparent' }, roastG);
-el('rect', { x: ROAST.x - 62, y: ROAST.y - 40, width: 124, height: 96, rx: 10, fill: '#3b322b' }, roastG);
-el('rect', { x: ROAST.x - 62, y: ROAST.y - 52, width: 124, height: 84, rx: 10, fill: '#a35b27' }, roastG);
-el('rect', { x: ROAST.x - 62, y: ROAST.y + 18, width: 124, height: 14, fill: '#7d4520' }, roastG);
-for (const [dx, inner] of [[-32, '#3a312a'], [32, '#e2a95a']]) {
-  el('circle', { cx: ROAST.x + dx, cy: ROAST.y - 56, r: 21, fill: '#2f2823' }, roastG);
-  el('circle', { cx: ROAST.x + dx, cy: ROAST.y - 56, r: 16, fill: '#f6ecd9' }, roastG);
-  el('circle', { cx: ROAST.x + dx, cy: ROAST.y - 56, r: 10, fill: inner }, roastG);
-}
-el('circle', { cx: ROAST.x, cy: ROAST.y - 8, r: 22, fill: '#f6ecd9' }, roastG);
-el('circle', { cx: ROAST.x, cy: ROAST.y - 8, r: 19, fill: 'none', stroke: '#d8ccb6', 'stroke-width': 5 }, roastG);
-const roastArc = el('circle', { cx: ROAST.x, cy: ROAST.y - 8, r: 19, fill: 'none', stroke: '#2b241f', 'stroke-width': 5, transform: `rotate(-90 ${ROAST.x} ${ROAST.y - 8})`, 'stroke-dasharray': '0 200' }, roastG);
-el('ellipse', { cx: ROAST.x, cy: ROAST.y - 8, rx: 6, ry: 8.5, fill: '#2b241f' }, roastG);
-const bagsG = el('g', {}, roastG), greenG = el('g', {}, roastG);
-el('text', { x: ROAST.x + 80, y: ROAST.y - 40, class: 'label' }, roastG).textContent = 'ROASTERY';
-onTap(roastG, () => openPanel('roastery'));
-
-// van + fx
-const fxLayer = el('g', {}, world);
-const vanG = el('g', {}, world);
-const vanBody = el('g', {}, vanG);
-el('ellipse', { cx: 2, cy: 5, rx: 22, ry: 10, fill: '#00000055' }, vanBody);
-el('rect', { x: -20, y: -10, width: 40, height: 20, rx: 5, fill: '#f6ecd9' }, vanBody);
-el('rect', { x: 6, y: -10, width: 14, height: 20, rx: 4, fill: '#e2d3b8' }, vanBody);
-el('rect', { x: 12, y: -8, width: 5, height: 16, rx: 2, fill: '#3a312a' }, vanBody);
-el('rect', { x: -16, y: -3, width: 18, height: 6, rx: 2, fill: '#8e2f22' }, vanBody);
-el('path', { d: 'M20,-8 L70,-26 L70,26 L20,8Z', fill: '#ffe2a0', opacity: .12 }, vanBody);
-const vanLoad = el('text', { x: 0, y: -18, 'text-anchor': 'middle', 'font-size': 13, fill: '#f6ecd9', 'font-family': 'ui-monospace,monospace' }, vanG);
-
 // ---------- camera (pan & pinch) ----------
 const cam = { x: 0, y: 0, w: MAP_W, h: MAP_H };
 function fitCamera() {
-  const ar = innerWidth / innerHeight;
+  const ar = VW / VH;
   let w = 1250, h = w / ar;
   if (h < 760) { h = 760; w = h * ar; }
   if (ar < 1) { w = 860; h = w / ar; }
   cam.w = w; cam.h = h;
   cam.x = (CAFE.x + ROAST.x) / 2 - w / 2;
   cam.y = (CAFE.y + ROAST.y) / 2 - h / 2 + 20;
-  clampCam(); applyCam();
+  clampCam();
 }
 function clampCam() {
-  const ar = innerWidth / innerHeight;
+  const ar = VW / VH;
   cam.w = Math.min(Math.max(cam.w, 420), MAP_W * 1.25); cam.h = cam.w / ar;
   const maxH = ar < 1 ? MAP_H * 2 : MAP_H * 1.4;
   if (cam.h > maxH) { cam.h = maxH; cam.w = cam.h * ar; }
@@ -465,65 +418,70 @@ function clampCam() {
   if (cam.h > MAP_H + 2 * m + 60) cam.y = ar < 1 ? MAP_H + 90 - cam.h : MAP_H / 2 - cam.h / 2;
   else cam.y = Math.min(Math.max(cam.y, -m - 60), MAP_H + m - cam.h);
 }
-let camDirty = true;
-function applyCam() { camDirty = true; }
-function flushCam() { if (camDirty) { svg.setAttribute('viewBox', `${cam.x} ${cam.y} ${cam.w} ${cam.h}`); camDirty = false; } }
-const ptrs = new Map(); let dragged = false, pinch0 = null, downAt = null;
-const toWorld = (cx, cy) => ({ x: cam.x + cx / innerWidth * cam.w, y: cam.y + cy / innerHeight * cam.h });
-svg.addEventListener('pointerdown', e => {
+const toWorld = (cx, cy) => ({ x: cam.x + cx / VW * cam.w, y: cam.y + cy / VH * cam.h });
+const toScreen = (x, y) => ({ x: (x - cam.x) / cam.w * VW, y: (y - cam.y) / cam.h * VH, k: VW / cam.w });
+const ptrs = new Map(); let dragged = false, pinch0 = null, downAt = null, vel = { x: 0, y: 0 }, lastMove = 0;
+cv.addEventListener('pointerdown', e => {
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  vel = { x: 0, y: 0 };
   if (ptrs.size === 1) { dragged = false; downAt = { x: e.clientX, y: e.clientY }; }
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = { d: Math.hypot(a.x - b.x, a.y - b.y), w: cam.w, mid: toWorld((a.x + b.x) / 2, (a.y + b.y) / 2) }; dragged = true; }
 });
-svg.addEventListener('pointermove', e => {
+cv.addEventListener('pointermove', e => {
   if (!ptrs.has(e.pointerId)) return;
   const prev = ptrs.get(e.pointerId), cur = { x: e.clientX, y: e.clientY };
   ptrs.set(e.pointerId, cur);
   if (ptrs.size === 1) {
     if (downAt && Math.hypot(cur.x - downAt.x, cur.y - downAt.y) > 8) dragged = true;
-    if (dragged) { cam.x -= (cur.x - prev.x) / innerWidth * cam.w; cam.y -= (cur.y - prev.y) / innerHeight * cam.h; clampCam(); applyCam(); }
+    if (dragged) {
+      const dx = (cur.x - prev.x) / VW * cam.w, dy = (cur.y - prev.y) / VH * cam.h;
+      cam.x -= dx; cam.y -= dy; clampCam();
+      const now = performance.now(), dtm = Math.max(1, now - lastMove); lastMove = now;
+      vel = { x: dx / dtm * 16, y: dy / dtm * 16 };
+    }
   } else if (ptrs.size === 2 && pinch0) {
     const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-    cam.w = pinch0.w * pinch0.d / d; cam.h = cam.w * innerHeight / innerWidth;
-    cam.x = pinch0.mid.x - mx / innerWidth * cam.w; cam.y = pinch0.mid.y - my / innerHeight * cam.h;
-    clampCam(); applyCam();
+    cam.w = pinch0.w * pinch0.d / d; cam.h = cam.w * VH / VW;
+    cam.x = pinch0.mid.x - mx / VW * cam.w; cam.y = pinch0.mid.y - my / VH * cam.h;
+    clampCam();
   }
 });
-const ptrUp = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = null; };
-svg.addEventListener('pointerup', ptrUp); svg.addEventListener('pointercancel', ptrUp);
-svg.addEventListener('wheel', e => {
+const ptrUp = e => {
+  ptrs.delete(e.pointerId);
+  if (ptrs.size < 2) pinch0 = null;
+  if (performance.now() - lastMove > 80) vel = { x: 0, y: 0 };
+  if (e.type === 'pointerup' && !dragged && ptrs.size === 0) mapTap(e.clientX, e.clientY);
+};
+cv.addEventListener('pointerup', ptrUp); cv.addEventListener('pointercancel', ptrUp);
+cv.addEventListener('wheel', e => {
   e.preventDefault();
   const p = toWorld(e.clientX, e.clientY), k = Math.exp(e.deltaY * 0.0015);
-  cam.w *= k; cam.h = cam.w * innerHeight / innerWidth;
-  cam.x = p.x - e.clientX / innerWidth * cam.w; cam.y = p.y - e.clientY / innerHeight * cam.h;
-  clampCam(); applyCam();
+  cam.w *= k; cam.h = cam.w * VH / VW;
+  cam.x = p.x - e.clientX / VW * cam.w; cam.y = p.y - e.clientY / VH * cam.h;
+  clampCam();
 }, { passive: false });
-svg.addEventListener('click', e => { if (!dragged && !e.target.closest('.tap')) closePanel(); });
-function onTap(node, fn) { node.addEventListener('click', e => { if (dragged) return; e.stopPropagation(); fn(); }); }
-addEventListener('resize', () => { const cx = cam.x + cam.w / 2, cy = cam.y + cam.h / 2; cam.h = cam.w * innerHeight / innerWidth; cam.x = cx - cam.w / 2; cam.y = cy - cam.h / 2; clampCam(); applyCam(); });
+function mapTap(sx, sy) {
+  const p = toWorld(sx, sy);
+  if (Math.hypot(p.x - CAFE.x, p.y - CAFE.y) < 75) return openPanel('cafe');
+  if (Math.abs(p.x - ROAST.x - 20) < 100 && Math.abs(p.y - ROAST.y) < 100) return openPanel('roastery');
+  for (const [i, j] of PLOTS) if (p.x > blockX(i) && p.x < blockX(i) + B && p.y > blockY(j) && p.y < blockY(j) + B) return toast('MORE CAFÉS ARRIVE WITH THE NETWORK UPDATE');
+  closePanel();
+}
+addEventListener('resize', () => { const cx = cam.x + cam.w / 2, cy = cam.y + cam.h / 2; resizeCanvas(); cam.h = cam.w * VH / VW; cam.x = cx - cam.w / 2; cam.y = cy - cam.h / 2; clampCam(); });
 
 // ---------- visual effects ----------
 const walkers = [], floaters = [], puffs = [];
 function spawnWalker(lost) {
-  if (walkers.length > 24) return;
+  if (walkers.length > 30) return;
   const side = Math.random() < .5 ? -1 : 1, dist = 80 + Math.random() * 200;
   const path = lost
     ? [[CAFE.door[0] + side * 30, CAFE.door[1] + 12], [CAFE.door[0] + side * dist, CAFE.door[1] + 12]]
     : [[CAFE.door[0] + side * dist, CAFE.door[1] + 12], [CAFE.door[0] + side * 8, CAFE.door[1] + 12], [CAFE.door[0] + side * 8, CAFE.y + 50]];
-  const node = el('circle', { r: 5, fill: lost ? '#c96a4a' : '#f6ecd9', cx: path[0][0], cy: path[0][1] }, fxLayer);
-  walkers.push({ node, path, i: 0, t: 0, speed: 60 + Math.random() * 30 });
+  walkers.push({ path, i: 0, t: 0, speed: 60 + Math.random() * 30, lost, x: path[0][0], y: path[0][1] });
 }
-function floatText(x, y, txt, color) {
-  if (floaters.length > 10) return;
-  const node = el('text', { x, y, 'text-anchor': 'middle', fill: color, 'font-size': 18, 'font-family': 'ui-monospace,monospace', 'font-weight': 600 }, fxLayer);
-  node.textContent = txt; floaters.push({ node, y, t: 0 });
-}
-function puff(x, y, color, size) {
-  if (puffs.length > 26) return;
-  const node = el('circle', { cx: x, cy: y, r: size, fill: color, opacity: .5 }, fxLayer);
-  puffs.push({ node, x, y, t: 0, size, vx: (Math.random() - .5) * 10 });
-}
+function floatText(x, y, txt, color) { if (floaters.length < 12) floaters.push({ x, y, txt, color, t: 0 }); }
+function puff(x, y, color, size) { if (puffs.length < 40) puffs.push({ x, y, color, size, t: 0, vx: (Math.random() - .5) * 10 }); }
 let lastSaleFloat = 0;
 const warnCool = { shelf: 0, green: 0 };
 fx.sale = price => {
@@ -537,6 +495,7 @@ fx.batch = n => { floatText(ROAST.x, ROAST.y - 92, `+${n}`, '#f6ecd9'); for (let
 fx.research = R => { toast(`RESEARCH DONE · ${R.name.toUpperCase()}`); refreshPanel(); };
 fx.event = E => toast(`${E.icon} ${E.name.toUpperCase()} · ${E.desc.toUpperCase()}`);
 fx.warn = kind => {
+  if (S.tut < TUT_STEPS.length) return;
   const now = Date.now();
   if (now - warnCool[kind] < 45000) return;
   warnCool[kind] = now;
@@ -583,11 +542,14 @@ const roastIcon = `<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r
 const BUILD = {};
 // --- café ---
 BUILD.cafe = {
-  html: () => head(cafeIcon, 'VEVEŘÍ CAFÉ', 'VEVEŘÍ · OPEN NONSTOP') + tabs([['overview', 'OVERVIEW'], ['menu', 'MENU']]) + (panelTab === 'menu' ? `
+  html: () => head(cafeIcon, 'VEVEŘÍ CAFÉ', 'VEVEŘÍ · OPEN NONSTOP') + (feat('menu') ? tabs([['overview', 'OVERVIEW'], ['menu', 'MENU']]) : '') + (panelTab === 'menu' && feat('menu') ? `
     <div class="sec"><div class="lbl"><span>Drinks on the menu</span><span data-k="slots"></span></div>
       <div data-k="drinks">${drinkRows()}</div>
       <div class="hint">More drinks on the menu bring more customers. Customers compare your price with the fair price — the bar under each drink shows how attractive it is right now. Unlock new drinks in Research.</div></div>`
-  : `
+  : `${feat('menu') ? '' : `
+    <div class="sec" data-k="priceBox"><div class="lbl"><span>Espresso price</span><span>fair ${DRINKS.espresso.fair} Kč</span></div>
+      <div class="row"><div class="bar" style="flex:1;height:8px"><i data-k="attr-espresso"></i></div>
+      <div class="row" style="gap:6px"><button class="btn ghost" data-pb="-">−</button><span data-k="price-espresso" style="min-width:62px;text-align:center;font-size:16px">${S.cafe.menu.espresso.price} Kč</span><button class="btn ghost" data-pb="+">+</button></div></div></div>`}
     <div class="sec two">
       <div><div class="lbl">Coffee on shelf</div><div class="big" data-k="shelf"></div><div class="bar"><i data-k="shelfBar"></i></div></div>
       <div><div class="lbl">Quality</div><div data-k="q"></div><div class="hint" data-k="qhint"></div></div></div>
@@ -598,15 +560,20 @@ BUILD.cafe = {
     <div class="sec"><div class="lbl"><span>Per minute</span></div>
       <div class="row"><span>Running costs</span><span data-k="costs"></span></div>
       <div class="hint">Rent, staff and roastery upkeep are paid continuously.</div></div>
-    <div class="sec"><div class="lbl">Upgrades</div>${upg('cafe', 'Bigger café')}</div>`),
+    ${feat('upgrades') ? `<div class="sec"><div class="lbl">Upgrades</div>${upg('cafe', 'Bigger café')}</div>` : ''}`),
   bind() {
-    if (panelTab === 'menu') {
+    if (panelTab === 'menu' && feat('menu')) {
       bindDrinks();
       return () => { setK('slots', `${menuCount()} / ${menuSlots()}`); updateDrinkBars(); };
     }
     bindUpgrades();
+    panel.querySelectorAll('[data-pb]').forEach(b => b.onclick = () => {
+      const m = S.cafe.menu.espresso; m.price = Math.max(20, Math.min(250, m.price + (b.dataset.pb === '+' ? 5 : -5)));
+      setK('price-espresso', `${m.price} Kč`); updateDrinkBars();
+    });
     return () => {
       const c = S.cafe;
+      updateDrinkBars();
       setK('shelf', `${Math.floor(c.shelf)}<small style="font-size:16px;opacity:.6"> / ${shelfCap()}</small>`);
       barK('shelfBar', c.shelf / shelfCap());
       const sb = panel.querySelector('[data-k=shelfBar]'); if (sb) sb.parentElement.classList.toggle('r', c.shelf < 4);
@@ -656,18 +623,18 @@ function updateDrinkBars() {
 
 // --- roastery ---
 BUILD.roastery = {
-  html: () => head(roastIcon, 'ROASTERY', 'ZÁBRDOVICE · <span data-k="status"></span>') + tabs([['roast', 'ROASTING'], ['blend', 'BLEND'], ['upgrades', 'UPGRADES']]) + (
+  html: () => head(roastIcon, 'ROASTERY', 'ZÁBRDOVICE · <span data-k="status"></span>') + ((feat('blend') || feat('upgrades')) ? tabs([['roast', 'ROASTING'], ...(feat('blend') ? [['blend', 'BLEND']] : []), ...(feat('upgrades') ? [['upgrades', 'UPGRADES']] : [])]) : '') + (
     panelTab === 'blend' ? blendHTML() : panelTab === 'upgrades' ? `
     <div class="sec"><div class="lbl">Upgrades</div>${upg('roaster', 'Bigger roaster')}${upg('van', 'Faster van')}</div>
     <div class="sec"><div class="lbl"><span>Delivery van</span><span data-k="vanState"></span></div><div class="hint" data-k="vanInfo"></div></div>` : `
     <div class="sec"><div class="lbl"><span>Now roasting</span><span data-k="batchInfo"></span></div>
       <div class="preview" style="margin-top:0"><div><b data-k="blendName"></b><small style="font-size:11px;color:#6b6157;letter-spacing:.1em" data-k="blendSub"></small></div><div data-k="blendQ"></div></div>
       <div class="bar" style="margin-top:12px"><i data-k="progBar"></i></div></div>
-    <div class="sec"><div class="lbl"><span>Flame</span><span data-k="flameInfo"></span></div>
+    ${feat('flame') ? `<div class="sec"><div class="lbl"><span>Flame</span><span data-k="flameInfo"></span></div>
       <div class="seg">${Object.entries(FLAMES).map(([k, f]) => `<button data-flame="${k}">${f.label}</button>`).join('')}</div>
-      <div class="hint">Low flame: slower, +0.5 quality. High flame: faster, −0.5 quality.</div></div>
+      <div class="hint">Low flame: slower, +0.5 quality. High flame: faster, −0.5 quality.</div></div>` : ''}
     <div class="sec"><div class="lbl"><span>Green beans</span><span data-k="greenTot"></span></div><div data-k="stock"></div>
-      <div class="row" style="margin-top:8px"><span style="font-size:11px;letter-spacing:.16em;color:#6b6157">AUTO-BUY FOR MY BLEND</span><button class="toggle" data-k="auto"></button></div></div>
+      <div class="row" data-k="autoBox" style="margin-top:8px"><span style="font-size:11px;letter-spacing:.16em;color:#6b6157">AUTO-BUY GREEN BEANS</span><button class="toggle" data-k="auto"></button></div></div>
     <div class="sec two">
       <div><div class="lbl">Roasted, waiting</div><div class="big" data-k="roasted"></div><div class="bar"><i data-k="roastBar"></i></div></div>
       <div><div class="lbl">Roasted quality</div><div data-k="rq"></div></div></div>`),
@@ -814,16 +781,26 @@ BUILD.goals = {
     return head(`<svg viewBox="0 0 52 52" width="52"><circle cx="26" cy="26" r="24" fill="#2b241f"/><circle cx="26" cy="26" r="13" fill="none" stroke="#d9a95b" stroke-width="3"/><circle cx="26" cy="26" r="5" fill="#d9a95b"/></svg>`, 'GOALS', `${S.goal} / ${GOALS.length} COMPLETED`)
       + `<div class="sec"><div class="lbl">Main goal</div>${g ? `<div class="goal"><b>${g.text}</b><div class="bar g"><i data-k="gbar"></i></div>
         <div class="row"><span style="font-size:12px;color:#6b6157">Reward ${fmt(g.reward)} Kč</span><button class="btn" data-k="gclaim">Claim</button></div></div>` : '<div class="hint">All goals done — the next update brings more.</div>'}</div>
-      <div class="sec"><div class="lbl"><span>Today</span><span data-k="reset"></span></div>
+      ${feat('daily') ? `<div class="sec"><div class="lbl"><span>Today</span><span data-k="reset"></span></div>
         ${S.daily.tasks.map((t, i) => { const Pd = DAILY_POOL.find(p => p.id === t.id); return `<div class="goal"><b>${Pd.text(t.n)}</b><div class="bar"><i data-k="d${i}"></i></div>
           <div class="row"><span style="font-size:12px;color:#6b6157" data-k="dt${i}"></span><button class="btn" data-daily="${i}">${t.claimed ? 'Claimed ✓' : 'Claim ' + fmt(t.reward) + ' Kč'}</button></div></div>`; }).join('')}
-        <div class="hint">Daily tasks reset at midnight.</div></div>`;
+        <div class="hint">Daily tasks reset at midnight.</div></div>` : `<div class="sec"><div class="hint">Each goal unlocks something new. Next: <b>${GOALS[S.goal] && GOALS[S.goal].unlock ? GOALS[S.goal].unlock.map(f => FEATURE_NAMES[f]).join(' & ') : 'a reward'}</b>.</div></div>`}`;
   },
   bind() {
     const gc = panel.querySelector('[data-k=gclaim]');
     if (gc) gc.onclick = () => {
       const g = GOALS[S.goal]; if (!g || g.p(S, G) < 1) return;
-      S.money += g.reward; S.goal++; toast(`GOAL COMPLETE · +${fmt(g.reward)} KČ`); save(); refreshPanel();
+      S.money += g.reward; S.goal++; toast(`GOAL COMPLETE · +${fmt(g.reward)} KČ`);
+      if (g.unlock) {
+        for (const f of g.unlock) {
+          if (!S.feat.includes(f)) S.feat.push(f);
+          if (FEATURE_COACH[f]) S.coach.push({ f, i: 0 });
+          toast(`UNLOCKED · ${FEATURE_NAMES[f].toUpperCase()}`);
+        }
+        if (g.unlock.includes('menu')) S.cafe.menu.americano = { on: true, price: DRINKS.americano.fair };
+        save(); closePanel(); return;
+      }
+      save(); refreshPanel();
     };
     panel.querySelectorAll('[data-daily]').forEach(b => b.onclick = () => {
       const t = S.daily.tasks[+b.dataset.daily];
@@ -833,13 +810,13 @@ BUILD.goals = {
     return () => {
       const g = GOALS[S.goal];
       if (g) { const p = Math.min(1, g.p(S, G)); barK('gbar', p); panel.querySelector('[data-k=gclaim]').disabled = p < 1; }
-      S.daily.tasks.forEach((t, i) => {
+      if (feat('daily')) S.daily.tasks.forEach((t, i) => {
         const p = dailyProgress(t); barK(`d${i}`, p);
         setK(`dt${i}`, `${Math.floor(Math.max(0, p) * 100)}%`);
         const b = panel.querySelector(`[data-daily="${i}"]`); if (b) b.disabled = t.claimed || p < 1;
       });
       const now = new Date(), mid = new Date(now); mid.setHours(24, 0, 0, 0);
-      setK('reset', 'resets in ' + fmtDur((mid - now) / 1000));
+      if (feat('daily')) setK('reset', 'resets in ' + fmtDur((mid - now) / 1000));
     };
   },
 };
@@ -893,71 +870,222 @@ modal.addEventListener('click', e => { if (e.target === modal) hideModal(); });
 document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { S.speed = +b.dataset.speed; updateSpeedUI(); });
 function updateSpeedUI() { document.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', +b.dataset.speed === S.speed)); }
 
-// ---------- render (DOM writes only when values change) ----------
+// ---------- coach: arrows + spotlight tutorial ----------
+const feat = f => S.feat.includes(f);
+const TUT_STEPS = [
+  { target: 'cafe',               text: 'This is your café. Tap it.',                                   done: () => panelKind === 'cafe' },
+  { target: '[data-k="priceBox"]', text: 'Customers pay this for an espresso. Near the fair price, more of them come.', ok: true, need: 'cafe' },
+  { target: '.p-close',           text: 'Close the café.',                                              done: () => !panelKind },
+  { target: 'roastery',           text: 'Your roastery turns green beans into coffee. Tap it.',         done: () => panelKind === 'roastery' },
+  { target: '[data-k="autoBox"]', text: 'Auto-buy orders green beans for you. Leave it on.',            ok: true, need: 'roastery' },
+  { target: '.p-close',           text: 'Close the roastery.',                                          done: () => !panelKind },
+  { target: 'van',                text: 'The van brings fresh coffee to your café by itself.',          ok: true },
+  { target: '#goals-btn',         text: 'Goals unlock new parts of the game. Tap Goals.',              done: () => panelKind === 'goals' },
+  { target: '.goal',              text: 'Sell 20 cups, then come back and claim your reward.',          ok: true, need: 'goals' },
+];
+const FEATURE_COACH = {
+  menu: [
+    { target: 'cafe', text: 'New: the drinks menu. Tap your café.', done: () => panelKind === 'cafe' },
+    { target: '[data-tab="menu"]', text: 'Open the MENU tab.', done: () => panelKind === 'cafe' && panelTab === 'menu', need: 'cafe' },
+    { target: '[data-drink="americano"]', text: 'Americano is on the menu now. Tick drinks on or off and set their prices.', ok: true, need: 'cafe' },
+  ],
+  upgrades: [
+    { target: 'cafe', text: 'Upgrades unlocked. Tap your café.', done: () => panelKind === 'cafe' },
+    { target: '[data-up]', text: 'A bigger café brings more customers. The roastery has its own upgrades.', ok: true, need: 'cafe' },
+  ],
+  research: [
+    { target: '#research-btn', text: 'The research lab is open. Tap it.', done: () => panelKind === 'research' },
+    { target: '[data-start="cappuccino"]', text: 'Start with Cappuccino. Customers love it.', ok: true, need: 'research' },
+  ],
+  flame: [
+    { target: 'roastery', text: 'New: flame control. Tap the roastery.', done: () => panelKind === 'roastery' },
+    { target: '.seg', text: 'Low flame is slower but tastier. High flame is faster but worse.', ok: true, need: 'roastery' },
+  ],
+  daily: [
+    { target: '#goals-btn', text: 'Daily tasks unlocked. You get three new ones every day in Goals.', ok: true },
+  ],
+  blend: [
+    { target: 'roastery', text: 'New: pick your beans and roast level. Tap the roastery.', done: () => panelKind === 'roastery' },
+    { target: '[data-tab="blend"]', text: 'Open the BLEND tab.', done: () => panelKind === 'roastery' && panelTab === 'blend', need: 'roastery' },
+    { target: '.roastbar', text: 'Every bean has its best roast level. Try Cerrado and press Roast this blend.', ok: true, need: 'roastery' },
+  ],
+};
+const coachEl = $('#coach'), spotEl = coachEl.querySelector('.spot'), bubbleEl = coachEl.querySelector('.bubble'), arrowEl = coachEl.querySelector('.arrow');
+const bubbleText = bubbleEl.querySelector('p'), bubbleBtn = bubbleEl.querySelector('button');
+function currentStep() {
+  if (S.tut < TUT_STEPS.length) return TUT_STEPS[S.tut];
+  const c = S.coach[0]; if (!c) return null;
+  const steps = FEATURE_COACH[c.f]; if (!steps || c.i >= steps.length) { S.coach.shift(); return currentStep(); }
+  return steps[c.i];
+}
+function advanceStep() {
+  if (S.tut < TUT_STEPS.length) S.tut++;
+  else if (S.coach[0]) S.coach[0].i++;
+  save();
+}
+bubbleBtn.onclick = () => advanceStep();
+function targetRect(t) {
+  const k = VW / cam.w;
+  if (t === 'cafe') { const p = toScreen(CAFE.x, CAFE.y); return { x: p.x - 62 * k, y: p.y - 62 * k, w: 124 * k, h: 124 * k, round: true }; }
+  if (t === 'roastery') { const p = toScreen(ROAST.x, ROAST.y); return { x: p.x - 80 * k, y: p.y - 90 * k, w: 160 * k, h: 180 * k }; }
+  if (t === 'van') { const v = pointAt(S.van.pos), p = toScreen(v.x, v.y); return { x: p.x - 34 * k, y: p.y - 34 * k, w: 68 * k, h: 68 * k, round: true }; }
+  const n = document.querySelector(t);
+  if (!n || n.offsetParent === null) return null;
+  const r = n.getBoundingClientRect(); if (!r.width) return null;
+  return { x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 };
+}
+let coachSig = '';
+function renderCoach() {
+  let step = currentStep();
+  if (!step || !modal.classList.contains('hidden')) { coachEl.classList.add('hidden'); return; }
+  if (step.done && step.done()) { advanceStep(); step = currentStep(); if (!step) { coachEl.classList.add('hidden'); return; } }
+  let target = step.target, text = step.text, ok = !!step.ok;
+  if (step.need && panelKind !== step.need) {   // the needed panel was closed: guide back to it
+    target = step.need === 'goals' ? '#goals-btn' : step.need === 'research' ? '#research-btn' : step.need;
+    text = `Tap the ${step.need === 'cafe' ? 'café' : step.need} to continue.`; ok = false;
+  }
+  if (!step.need && step.done && panelKind && !['.p-close', '[data-tab="menu"]', '[data-tab="blend"]'].includes(target) && !String(target).startsWith('#')) {
+    // a map target is hidden behind an open panel → first close it
+    if (VW < 900 || VH > VW) { target = '.p-close'; text = 'Close this panel first.'; ok = false; }
+  }
+  const r = targetRect(target);
+  coachEl.classList.remove('hidden');
+  const sig = text + ok;
+  if (sig !== coachSig) { coachSig = sig; bubbleText.textContent = text; bubbleBtn.classList.toggle('hidden', !ok); }
+  if (!r) { spotEl.style.opacity = 0; arrowEl.style.opacity = 0; bubbleEl.style.left = (VW / 2 - 150) + 'px'; bubbleEl.style.top = (VH / 2 - 40) + 'px'; return; }
+  spotEl.style.opacity = 1; arrowEl.style.opacity = 1;
+  spotEl.style.transform = `translate(${r.x}px, ${r.y}px)`; spotEl.style.width = r.w + 'px'; spotEl.style.height = r.h + 'px';
+  spotEl.style.borderRadius = r.round ? '50%' : '14px';
+  const bw = Math.min(300, VW - 24), bh = bubbleEl.offsetHeight || 80;
+  const below = r.y + r.h + bh + 40 < VH;
+  const cx = r.x + r.w / 2;
+  const bx = Math.max(12, Math.min(VW - bw - 12, cx - bw / 2));
+  const by = below ? r.y + r.h + 30 : Math.max(10, r.y - bh - 30);
+  bubbleEl.style.width = bw + 'px'; bubbleEl.style.left = bx + 'px'; bubbleEl.style.top = by + 'px';
+  const bob = Math.sin(performance.now() / 180) * 5;
+  arrowEl.style.transform = `translate(${cx - 12}px, ${below ? r.y + r.h + 4 + bob : r.y - 26 - bob}px) rotate(${below ? 0 : 180}deg)`;
+}
+
+// ---------- render ----------
 const cache = {};
 function put(key, node, attr, val) { if (cache[key] !== val) { cache[key] = val; if (attr === 'text') node.textContent = val; else node.setAttribute(attr, val); } }
 const moneyEl = $('#money'), valueEl = $('#value'), eventEl = $('#event');
+const goalsBtn = $('#goals-btn'), resBtn = $('#research-btn'), speedPill = $('.pill.speed');
 const goalsBadge = $('#goals-btn .badge'), resBadge = $('#research-btn .badge'), resRing = $('#research-btn .ring circle');
 let uiT = 1;
-function render(dt) {
+function rrect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
+function circle(x, y, r, fill, stroke, lw) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); } }
+function arc(x, y, r, f, color, lw) { if (f <= 0) return; ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, f)); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.stroke(); ctx.lineCap = 'butt'; }
+
+function renderHUD(dt) {
   put('money', moneyEl, 'text', fmt(S.money));
   uiT += dt;
-  if (uiT > 0.5) {
-    uiT = 0;
-    put('value', valueEl, 'text', `VALUE ${fmt(companyValue())} KČ`);
-    ensureDaily();
-    const claim = (GOALS[S.goal] && GOALS[S.goal].p(S, G) >= 1) || S.daily.tasks.some(t => !t.claimed && dailyProgress(t) >= 1);
-    goalsBadge.classList.toggle('hidden', !claim);
-    resBadge.classList.toggle('hidden', !!S.research.active);
-    const a = S.research.active;
-    put('ring', resRing, 'stroke-dasharray', a ? `${(170 * (S.t - a.start) / (a.end - a.start)).toFixed(1)} 200` : '0 200');
-    const E = curEvent();
-    eventEl.classList.toggle('hidden', !E);
-    if (E) put('event', eventEl, 'text', `${E.icon} ${E.name.toUpperCase()} · ${fmtDur((S.event.end - S.t) / Math.max(1, S.speed))}`);
-  }
-  const C = 2 * Math.PI * 41, f = S.cafe.shelf / shelfCap();
-  put('shelf', shelfArc, 'stroke-dasharray', `${(C * f).toFixed(1)} ${C.toFixed(1)}`);
-  put('shelfc', shelfArc, 'stroke', S.cafe.shelf < 4 ? '#c96a4a' : '#d9a95b');
-  put('warn', cafeWarn, 'opacity', S.cafe.shelf < 1 ? (Math.sin(performance.now() / 200) > 0 ? '1' : '.4') : '0');
-  put('roast', roastArc, 'stroke-dasharray', `${(2 * Math.PI * 19 * S.roastProg).toFixed(1)} 200`);
+  if (uiT < 0.5) return;
+  uiT = 0;
+  put('value', valueEl, 'text', `VALUE ${fmt(companyValue())} KČ`);
+  ensureDaily();
+  goalsBtn.classList.toggle('hidden', S.tut < 7);
+  resBtn.classList.toggle('hidden', !feat('research'));
+  speedPill.classList.toggle('hidden', !feat('speed'));
+  const claim = (GOALS[S.goal] && GOALS[S.goal].p(S, G) >= 1) || (feat('daily') && S.daily.tasks.some(t => !t.claimed && dailyProgress(t) >= 1));
+  goalsBadge.classList.toggle('hidden', !claim);
+  resBadge.classList.toggle('hidden', !!S.research.active);
+  const a = S.research.active;
+  put('ring', resRing, 'stroke-dasharray', a ? `${(170 * (S.t - a.start) / (a.end - a.start)).toFixed(1)} 200` : '0 200');
+  const E = curEvent();
+  eventEl.classList.toggle('hidden', !E);
+  if (E) put('event', eventEl, 'text', `${E.icon} ${E.name.toUpperCase()} · ${fmtDur((S.event.end - S.t) / Math.max(1, S.speed))}`);
+}
 
+function renderMap(dt, lag) {
+  // inertia after a flick
+  if (ptrs.size === 0 && (Math.abs(vel.x) > 0.05 || Math.abs(vel.y) > 0.05)) {
+    cam.x -= vel.x * dt * 60; cam.y -= vel.y * dt * 60; clampCam();
+    vel.x *= Math.pow(0.004, dt); vel.y *= Math.pow(0.004, dt);
+  }
+  const s = VW / cam.w;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#2f2823'; ctx.fillRect(0, 0, VW, VH);
+  ctx.setTransform(DPR * s, 0, 0, DPR * s, -cam.x * DPR * s, -cam.y * DPR * s);
+  if (staticMap) ctx.drawImage(staticMap, -200, -200, MAP_W + 400, MAP_H + 400);
+
+  // café
+  const shelfF = S.cafe.shelf / shelfCap();
+  circle(CAFE.x, CAFE.y, 52, '#f6ecd9');
+  circle(CAFE.x, CAFE.y, 47, null, '#8e2f22', 3);
+  circle(CAFE.x, CAFE.y, 41, null, '#e2d6c1', 7);
+  arc(CAFE.x, CAFE.y, 41, shelfF, S.cafe.shelf < 4 ? '#c96a4a' : '#d9a95b', 7);
+  circle(CAFE.x, CAFE.y, 36, '#3a312a');
+  ctx.fillStyle = '#f6ecd9';
+  ctx.beginPath(); ctx.moveTo(CAFE.x - 13, CAFE.y - 6); ctx.lineTo(CAFE.x + 9, CAFE.y - 6); ctx.lineTo(CAFE.x + 9, CAFE.y + 4); ctx.arc(CAFE.x - 2, CAFE.y + 4, 11, 0, Math.PI); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.arc(CAFE.x + 9, CAFE.y + 3, 5, -Math.PI / 2, Math.PI / 2); ctx.strokeStyle = '#f6ecd9'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.font = '15px Menlo, monospace'; ctx.fillStyle = '#d9c9ae'; ctx.textAlign = 'left';
+  ctx.fillText('V E V E Ř Í   C A F É', CAFE.x + 70, CAFE.y + 6);
+  if (S.cafe.shelf < 1 && Math.sin(performance.now() / 200) > 0) { circle(CAFE.x + 40, CAFE.y - 40, 13, '#c96a4a'); ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('!', CAFE.x + 40, CAFE.y - 34); }
+
+  // roastery machine
+  const R = ROAST;
+  ctx.fillStyle = '#3b322b'; rrect(R.x - 62, R.y - 40, 124, 96, 10); ctx.fill();
+  ctx.fillStyle = '#a35b27'; rrect(R.x - 62, R.y - 52, 124, 84, 10); ctx.fill();
+  ctx.fillStyle = '#7d4520'; ctx.fillRect(R.x - 62, R.y + 18, 124, 14);
+  for (const [dx, inner] of [[-32, '#3a312a'], [32, '#e2a95a']]) { circle(R.x + dx, R.y - 56, 21, '#2f2823'); circle(R.x + dx, R.y - 56, 16, '#f6ecd9'); circle(R.x + dx, R.y - 56, 10, inner); }
+  circle(R.x, R.y - 8, 22, '#f6ecd9'); circle(R.x, R.y - 8, 19, null, '#d8ccb6', 5);
+  const batch = roasterBatch(), parts = blendParts(S.blend);
+  const roasting = parts.every(([o, f]) => (S.green[o] || 0) >= batch * f - 1e-6) && S.roasted + batch <= roastCap();
+  const prog = Math.min(1, S.roastProg + (roasting && S.speed ? lag / FLAMES[S.flame].time : 0));
+  arc(R.x, R.y - 8, 19, prog, '#2b241f', 5);
+  ctx.fillStyle = '#2b241f'; ctx.beginPath(); ctx.ellipse(R.x, R.y - 8, 6, 8.5, 0, 0, Math.PI * 2); ctx.fill();
   const bags = Math.min(8, Math.ceil(S.roasted / Math.max(1, roastCap() / 8)));
-  if (cache.bags !== bags) {
-    cache.bags = bags; bagsG.innerHTML = '';
-    for (let k = 0; k < bags; k++) el('rect', { x: ROAST.x - 58 + (k % 4) * 30, y: ROAST.y + 64 + Math.floor(k / 4) * 22, width: 24, height: 18, rx: 4, fill: '#d9a95b', stroke: '#7d4520', 'stroke-width': 1.5 }, bagsG);
-  }
+  for (let k = 0; k < bags; k++) { ctx.fillStyle = '#d9a95b'; rrect(R.x - 58 + (k % 4) * 30, R.y + 64 + Math.floor(k / 4) * 22, 24, 18, 4); ctx.fill(); ctx.strokeStyle = '#7d4520'; ctx.lineWidth = 1.5; ctx.stroke(); }
   const gs = Math.min(5, Math.ceil(Object.values(S.green).reduce((a, b) => a + b, 0) / 60));
-  if (cache.gs !== gs) {
-    cache.gs = gs; greenG.innerHTML = '';
-    for (let k = 0; k < gs; k++) el('rect', { x: ROAST.x + 72, y: ROAST.y - 30 + k * 22, width: 30, height: 18, rx: 6, fill: '#7b8a5a', stroke: '#4f5a38', 'stroke-width': 1.5 }, greenG);
-  }
-  if (S.speed > 0 && S.roastProg > 0 && Math.random() < dt * 3) puff(ROAST.x + (Math.random() - .5) * 20, ROAST.y - 75, '#c8b08c', 6 + Math.random() * 6);
+  for (let k = 0; k < gs; k++) { ctx.fillStyle = '#7b8a5a'; rrect(R.x + 72, R.y - 30 + k * 22, 30, 18, 6); ctx.fill(); ctx.strokeStyle = '#4f5a38'; ctx.lineWidth = 1.5; ctx.stroke(); }
+  ctx.font = '15px Menlo, monospace'; ctx.fillStyle = '#d9c9ae'; ctx.textAlign = 'left';
+  ctx.fillText('R O A S T E R Y', R.x + 112, R.y - 40);
+
+  // smoke & steam
+  if (S.speed > 0 && roasting && Math.random() < dt * 3) puff(R.x + (Math.random() - .5) * 20, R.y - 75, '#c8b08c', 6 + Math.random() * 6);
   if (S.cafe.shelf > 0 && Math.random() < dt * 1.5) puff(CAFE.x + (Math.random() - .5) * 10, CAFE.y - 22, '#f6ecd9', 3 + Math.random() * 3);
+  for (let k = puffs.length - 1; k >= 0; k--) {
+    const q = puffs[k]; q.t += dt;
+    if (q.t > 1.8) { puffs.splice(k, 1); continue; }
+    ctx.globalAlpha = Math.max(0, .45 * (1 - q.t / 1.8));
+    circle(q.x + q.vx * q.t, q.y - q.t * 30, q.size * (1 + q.t), q.color);
+  }
+  ctx.globalAlpha = 1;
 
-  const p = pointAt(S.van.pos), ang = S.van.dir > 0 ? p.ang : p.ang + 180;
-  put('van', vanBody, 'transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${ang})`);
-  put('vlx', vanLoad, 'x', p.x.toFixed(1)); put('vly', vanLoad, 'y', (p.y - 20).toFixed(1));
-  put('vl', vanLoad, 'text', S.van.load > 0 ? String(S.van.load) : '');
-
+  // walkers
   for (let k = walkers.length - 1; k >= 0; k--) {
     const w = walkers[k], a = w.path[w.i], b = w.path[w.i + 1];
     w.t += dt * w.speed * Math.max(1, S.speed) / Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (w.t >= 1) { w.i++; w.t = 0; if (w.i >= w.path.length - 1) { w.node.remove(); walkers.splice(k, 1); continue; } }
+    if (w.t >= 1) { w.i++; w.t = 0; if (w.i >= w.path.length - 1) { walkers.splice(k, 1); continue; } }
     const c1 = w.path[w.i], c2 = w.path[w.i + 1];
-    w.node.setAttribute('cx', (c1[0] + (c2[0] - c1[0]) * w.t).toFixed(1)); w.node.setAttribute('cy', (c1[1] + (c2[1] - c1[1]) * w.t).toFixed(1));
+    circle(c1[0] + (c2[0] - c1[0]) * w.t, c1[1] + (c2[1] - c1[1]) * w.t, 5, w.lost ? '#c96a4a' : '#f6ecd9');
   }
+
+  // van (interpolated between simulation steps → smooth motion)
+  const v = S.van;
+  let pos = v.pos;
+  if (S.speed && v.st === 'toRoastery') pos = Math.min(ROUTE_LEN, pos + vanSpeed() * lag);
+  if (S.speed && v.st === 'toCafe') pos = Math.max(0, pos - vanSpeed() * lag);
+  const p = pointAt(pos), ang = (v.dir > 0 ? p.ang : p.ang + 180) * Math.PI / 180;
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(ang);
+  ctx.fillStyle = '#ffe2a01f'; ctx.beginPath(); ctx.moveTo(20, -8); ctx.lineTo(70, -26); ctx.lineTo(70, 26); ctx.lineTo(20, 8); ctx.fill();
+  ctx.fillStyle = '#00000055'; ctx.beginPath(); ctx.ellipse(2, 5, 22, 10, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#f6ecd9'; rrect(-20, -10, 40, 20, 5); ctx.fill();
+  ctx.fillStyle = '#e2d3b8'; rrect(6, -10, 14, 20, 4); ctx.fill();
+  ctx.fillStyle = '#3a312a'; rrect(12, -8, 5, 16, 2); ctx.fill();
+  ctx.fillStyle = '#8e2f22'; rrect(-16, -3, 18, 6, 2); ctx.fill();
+  ctx.restore();
+  if (v.load > 0) { ctx.font = '13px Menlo, monospace'; ctx.fillStyle = '#f6ecd9'; ctx.textAlign = 'center'; ctx.fillText(String(v.load), p.x, p.y - 20); }
+
+  // floating numbers
+  ctx.font = '600 18px Menlo, monospace'; ctx.textAlign = 'center';
   for (let k = floaters.length - 1; k >= 0; k--) {
-    const fl = floaters[k]; fl.t += dt;
-    fl.node.setAttribute('y', (fl.y - fl.t * 40).toFixed(1)); fl.node.setAttribute('opacity', Math.max(0, 1 - fl.t / 1.3).toFixed(2));
-    if (fl.t > 1.3) { fl.node.remove(); floaters.splice(k, 1); }
+    const f = floaters[k]; f.t += dt;
+    if (f.t > 1.3) { floaters.splice(k, 1); continue; }
+    ctx.globalAlpha = Math.max(0, 1 - f.t / 1.3); ctx.fillStyle = f.color; ctx.fillText(f.txt, f.x, f.y - f.t * 40);
   }
-  for (let k = puffs.length - 1; k >= 0; k--) {
-    const q = puffs[k]; q.t += dt;
-    q.node.setAttribute('cy', (q.y - q.t * 30).toFixed(1)); q.node.setAttribute('cx', (q.x + q.vx * q.t).toFixed(1));
-    q.node.setAttribute('r', (q.size * (1 + q.t)).toFixed(1)); q.node.setAttribute('opacity', Math.max(0, .45 * (1 - q.t / 1.8)).toFixed(2));
-    if (q.t > 1.8) { q.node.remove(); puffs.splice(k, 1); }
-  }
-  flushCam();
+  ctx.globalAlpha = 1;
 }
 
 // ---------- main loop ----------
@@ -965,7 +1093,7 @@ let last = performance.now(), acc = 0, saveT = 0, panelT = 0;
 function frame(now) {
   const dt = Math.min(0.25, (now - last) / 1000); last = now;
   if (S.speed > 0) { acc += dt * S.speed; while (acc >= 0.1) { tick(0.1); acc -= 0.1; } }
-  render(dt);
+  renderMap(dt, S.speed ? acc : 0); renderHUD(dt); renderCoach();
   panelT += dt; if (panelUpdate && panelT > 0.3) { panelT = 0; panelUpdate(); }
   saveT += dt; if (saveT > 5) { saveT = 0; save(); }
   S.lastActive = Date.now();
@@ -983,18 +1111,9 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('pagehide', save);
 
 // ---------- boot ----------
-fitCamera(); flushCam(); updateSpeedUI(); ensureDaily();
+fitCamera(); updateSpeedUI(); ensureDaily();
 const r0 = catchUp((Date.now() - (S.lastActive || Date.now())) / 1000);
 if (r0 && r0.secs >= 60) welcomeBack(r0);
-if (S.tut < 1) {
-  [
-    'WELCOME TO BEANIES. YOU RUN A TINY ROASTERY AND ONE CAFÉ IN BRNO.',
-    'TAP THE CAFÉ TO EDIT YOUR MENU AND PRICES.',
-    'TAP THE ROASTERY TO PICK BEANS, ROAST LEVEL AND FLAME.',
-    'RESEARCH UNLOCKS NEW DRINKS AND ORIGINS. GOALS PAY REWARDS.',
-  ].forEach(t => toast(t));
-  S.tut = 1;
-}
 save();
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
